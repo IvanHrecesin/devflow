@@ -2,7 +2,7 @@
 
 A project management SaaS for teams: workspaces, projects, Kanban boards, comments, notifications and dashboards.
 
-> **Status: early development.** Milestones 1–4 (scaffold, database, API foundation, authentication) are done. The sections below describe only what works today and are updated as each milestone lands.
+> **Status: early development.** Milestones 1–5 (scaffold, database, API foundation, authentication, workspaces) are done. The sections below describe only what works today and are updated as each milestone lands.
 
 ## Tech stack
 
@@ -169,6 +169,38 @@ All endpoints live under `/api`. The app is assembled in [apps/api/src/app.ts](a
 
 - **Registration reveals whether an email is taken** (409). That is a deliberate usability trade-off; the registration rate limit keeps it from being used for bulk enumeration. Login and password reset do not reveal it.
 
+## Workspaces, members and invitations
+
+Every route below requires an access token. Routes under `/api/workspaces/:workspaceId` first load the caller's membership: **a non-member gets the same 404 as a workspace that does not exist**, so other tenants' ids cannot be probed. A member without the required role gets 403.
+
+| Endpoint                                               | Who                    |
+| ------------------------------------------------------ | ---------------------- |
+| `GET /api/workspaces` (the caller's, with their role)  | anyone signed in       |
+| `POST /api/workspaces` (caller becomes owner)          | anyone signed in       |
+| `GET /api/workspaces/:id`                              | member                 |
+| `PATCH /api/workspaces/:id` (name, slug)               | admin, owner           |
+| `DELETE /api/workspaces/:id` (cascades)                | owner                  |
+| `GET /api/workspaces/:id/members` (paginated)          | member                 |
+| `PATCH /api/workspaces/:id/members/:userId` (role)     | see rules below        |
+| `DELETE /api/workspaces/:id/members/:userId`           | see rules below        |
+| `GET/POST /api/workspaces/:id/invitations`             | admin, owner           |
+| `DELETE /api/workspaces/:id/invitations/:invitationId` | admin, owner           |
+| `POST /api/invitations/preview` `{ token }`            | public                 |
+| `POST /api/invitations/accept` `{ token }`             | the invited email only |
+
+**Role rules** ([permissions.ts](apps/api/src/modules/workspaces/permissions.ts), unit-tested for every role pair):
+
+- Owners manage everyone and can grant any role, including owner.
+- Admins manage only members, and can grant member or admin, never owner.
+- Members can view the workspace and leave it.
+- Anyone may step down to a lower role or leave.
+- A workspace always keeps at least one owner (409 otherwise). Role changes and removals lock the workspace row, so two concurrent demotions cannot both pass that check.
+- Removing a member ends their access at once. Their project memberships, task assignments and notifications in that workspace are removed; comments and tasks they reported stay.
+
+**Invitations** are emailed single-use links (`/invite#token=…`, 7 days). The token is stored hashed, and re-inviting an address replaces the earlier link. Accepting requires being signed in with the invited email, so a forwarded link cannot be used by someone else. Accepting records a `MEMBER_JOINED` activity and notifies the inviter. Tokens are sent in POST bodies, never in URLs, so they stay out of access logs.
+
+**Switching workspaces** is client-side: the web app lists the caller's workspaces and sends the chosen id in each URL; the server re-checks membership on every request.
+
 ## Environment
 
 All variables are documented in [.env.example](.env.example). The API validates them with Zod on startup and exits with a list of invalid variable names (never their values). A placeholder `JWT_ACCESS_SECRET` is rejected when `NODE_ENV=production`.
@@ -179,7 +211,7 @@ All variables are documented in [.env.example](.env.example). The API validates 
 2. ~~Prisma schema, migrations, seed data~~
 3. ~~API foundation: app factory, errors, validation, test harness~~
 4. ~~Authentication~~
-5. Workspaces, members, invitations, roles
+5. ~~Workspaces, members, invitations, roles~~
 6. Projects, tasks, labels, ordering, search/filters
 7. Comments, notifications, real-time, attachments
 8. Dashboard endpoints
