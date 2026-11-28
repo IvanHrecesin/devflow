@@ -5,6 +5,7 @@ import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 import type { Env } from './config/env.js';
 import type { Logger } from './lib/logger.js';
+import type { Mailer } from './lib/mailer.js';
 import type { PrismaClient } from './lib/prisma.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { requireJsonBody } from './middleware/require-json.js';
@@ -14,6 +15,7 @@ export interface AppDeps {
   env: Env;
   prisma: PrismaClient;
   logger: Logger;
+  mailer: Mailer;
 }
 
 const JSON_BODY_LIMIT = '100kb';

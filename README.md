@@ -2,7 +2,7 @@
 
 A project management SaaS for teams: workspaces, projects, Kanban boards, comments, notifications and dashboards.
 
-> **Status: early development.** Milestones 1–3 (scaffold, database, API foundation) are done. The sections below describe only what works today and are updated as each milestone lands.
+> **Status: early development.** Milestones 1–4 (scaffold, database, API foundation, authentication) are done. The sections below describe only what works today and are updated as each milestone lands.
 
 ## Tech stack
 
@@ -113,7 +113,7 @@ Postgres uses 5433 on the host so it does not collide with a locally installed P
 
   When creating a later migration, run `prisma migrate dev --create-only`, review the SQL, then apply it.
 
-- **Integration tests** run against `devflow_test` (created by the Compose init script). They apply migrations once, truncate tables between tests, and refuse to run against any database whose name does not end in `_test`.
+- **Integration tests** run against `devflow_test` (created by the Compose init script). They apply migrations once, clear tables between tests, and refuse to run against any database whose name does not end in `_test`.
 
 ## API conventions
 
@@ -137,6 +137,38 @@ All endpoints live under `/api`. The app is assembled in [apps/api/src/app.ts](a
 - **Security:** Helmet headers, `Cache-Control: no-store`, CORS limited to `WEB_ORIGIN` with credentials, 100 kB JSON body limit, and non-JSON request bodies are rejected with 415 (which also blocks form-based CSRF). Authorization headers, cookies, passwords and tokens are redacted from logs.
 - **Health:** `GET /api/health` returns 200 when the database answers and 503 otherwise.
 
+## Authentication
+
+| Endpoint                                | Auth           | Result                                               |
+| --------------------------------------- | -------------- | ---------------------------------------------------- |
+| `POST /api/auth/register`               | none           | 201, signs in (`{ user, accessToken, expiresIn }`)   |
+| `POST /api/auth/login`                  | none           | 200, signs in                                        |
+| `POST /api/auth/refresh`                | refresh cookie | 200, new access token; the refresh token is rotated  |
+| `POST /api/auth/logout`                 | refresh cookie | 204, revokes the session and clears the cookie       |
+| `GET /api/auth/me`                      | access token   | 200, `{ user }`                                      |
+| `POST /api/auth/password-reset/request` | none           | 202 whether or not the account exists; emails a link |
+| `POST /api/auth/password-reset/confirm` | none           | 204, sets the password and signs out every session   |
+
+- **Two tokens.** The short-lived access token (JWT, HS256, 15 min) is returned in the body; the web app keeps it in memory and sends `Authorization: Bearer …`. The refresh token is an opaque random value in an `httpOnly`, `SameSite=Strict` cookie scoped to `/api/auth`, so page scripts cannot read it and no other endpoint receives it. It is `Secure` whenever `WEB_ORIGIN` is HTTPS (some browsers drop `Secure` cookies on `http://localhost`, so it is off locally).
+- **Rotation and reuse detection.** Each refresh revokes the presented token and issues a new one in the same session family. Presenting an already-rotated token means it was copied, so the whole family is revoked and everyone holding it must sign in again. A replay within 10 seconds of rotation is treated as two tabs racing and only gets a 401.
+- **Immediate sign-out.** Every authenticated request also checks that the token's session family is still live, so logout and password resets take effect at once rather than when the access token expires.
+- **Storage.** Passwords use Argon2id. Refresh and reset tokens are stored only as SHA-256 hashes.
+- **Password reset.** The token is single-use, valid for 30 minutes, and invalidates older links. It is placed in the URL fragment (`/reset-password#token=…`) so it never reaches server logs or `Referer` headers. The email is sent in the background, so response timing does not reveal whether an account exists. Locally it lands in Mailpit.
+- **CSRF.** Cookie-authenticated endpoints (refresh, logout) additionally require the `Origin` header to equal `WEB_ORIGIN`, on top of `SameSite=Strict` and the JSON-only body rule.
+- **Rate limits** (per client IP unless noted; 429 `RATE_LIMITED`):
+
+  | Scope               | Limit                              |
+  | ------------------- | ---------------------------------- |
+  | All `/api/auth`     | 100 / 15 min                       |
+  | Failed logins       | 10 / 15 min (successes are free)   |
+  | Registration        | 10 / hour                          |
+  | Reset requests      | 5 / 15 min, and 3 / hour per email |
+  | Reset confirmations | 10 / 15 min                        |
+
+  Counters are in memory, which is correct for one API instance. With several instances, plug a shared store such as Redis into `rate-limits.ts`. Behind a proxy, set `TRUST_PROXY_HOPS` so the real client IP is used.
+
+- **Registration reveals whether an email is taken** (409). That is a deliberate usability trade-off; the registration rate limit keeps it from being used for bulk enumeration. Login and password reset do not reveal it.
+
 ## Environment
 
 All variables are documented in [.env.example](.env.example). The API validates them with Zod on startup and exits with a list of invalid variable names (never their values). A placeholder `JWT_ACCESS_SECRET` is rejected when `NODE_ENV=production`.
@@ -146,7 +178,7 @@ All variables are documented in [.env.example](.env.example). The API validates 
 1. ~~Monorepo scaffold, linting, env validation, Docker Compose~~
 2. ~~Prisma schema, migrations, seed data~~
 3. ~~API foundation: app factory, errors, validation, test harness~~
-4. Authentication
+4. ~~Authentication~~
 5. Workspaces, members, invitations, roles
 6. Projects, tasks, labels, ordering, search/filters
 7. Comments, notifications, real-time, attachments

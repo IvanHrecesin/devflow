@@ -26,6 +26,10 @@ const envSchema = z
 
     SMTP_HOST: z.string().min(1).default('localhost'),
     SMTP_PORT: z.coerce.number().int().positive().default(1025),
+    /** true = implicit TLS (port 465). Otherwise STARTTLS is used when offered. */
+    SMTP_SECURE: z.stringbool().default(false),
+    SMTP_USER: z.string().min(1).optional(),
+    SMTP_PASSWORD: z.string().min(1).optional(),
     MAIL_FROM: z.string().min(1).default('DevFlow <no-reply@devflow.local>'),
 
     STORAGE_DRIVER: z.enum(['local']).default('local'),

@@ -3,6 +3,7 @@ import { createApp, type AppDeps } from '../../src/app.js';
 import { parseEnv, type Env } from '../../src/config/env.js';
 import { createLogger } from '../../src/lib/logger.js';
 import { getTestPrisma } from './db.js';
+import { MemoryMailer } from './mailer.js';
 import { resolveTestDatabaseUrl } from './test-database-url.js';
 
 export const TEST_WEB_ORIGIN = 'http://localhost:5173';
@@ -27,6 +28,7 @@ export function createTestApp(overrides: Partial<AppDeps> = {}): Express {
     env,
     logger: createLogger(env),
     prisma: getTestPrisma(),
+    mailer: new MemoryMailer(),
     ...overrides,
   });
 }

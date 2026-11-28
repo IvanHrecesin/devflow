@@ -1,6 +1,7 @@
 import { createApp } from './app.js';
 import { EnvValidationError, getEnv, type Env } from './config/env.js';
 import { createLogger } from './lib/logger.js';
+import { createSmtpMailer } from './lib/mailer.js';
 import { createPrismaClient } from './lib/prisma.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -20,7 +21,8 @@ function loadEnvOrExit(): Env {
 const env = loadEnvOrExit();
 const logger = createLogger(env);
 const prisma = createPrismaClient(env.DATABASE_URL);
-const app = createApp({ env, prisma, logger });
+const mailer = createSmtpMailer(env);
+const app = createApp({ env, prisma, logger, mailer });
 
 const server = app.listen(env.API_PORT, () => {
   logger.info({ port: env.API_PORT, env: env.NODE_ENV }, 'DevFlow API listening');
@@ -46,6 +48,7 @@ function shutdown(signal: NodeJS.Signals): void {
   forceExit.unref();
 
   server.close((closeError) => {
+    mailer.close();
     prisma
       .$disconnect()
       .catch((err: unknown) => logger.error({ err }, 'Error disconnecting from database'))
