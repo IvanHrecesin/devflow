@@ -29,7 +29,7 @@ type ProjectRow = Prisma.ProjectGetPayload<{ include: ReturnType<typeof projectI
 const emptyCounts = (): ProjectTaskCounts => ({ total: 0, done: 0, overdue: 0 });
 
 /** Task totals for many projects in two grouped queries. */
-async function taskCounts(
+export async function taskCounts(
   prisma: PrismaClient | Tx,
   projectIds: string[],
 ): Promise<Map<string, ProjectTaskCounts>> {

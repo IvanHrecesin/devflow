@@ -28,7 +28,7 @@ type ParsedListQuery = z.output<typeof taskListQuerySchema>;
 
 // ─── Mapping ────────────────────────────────────────────────────────────────
 
-const taskInclude = {
+export const taskInclude = {
   project: { select: { id: true, key: true, name: true, archivedAt: true } },
   assignee: { select: userRefSelect },
   reporter: { select: userRefSelect },
@@ -39,9 +39,9 @@ const taskInclude = {
   _count: { select: { comments: true } },
 } as const satisfies Prisma.TaskInclude;
 
-type TaskRow = Prisma.TaskGetPayload<{ include: typeof taskInclude }>;
+export type TaskRow = Prisma.TaskGetPayload<{ include: typeof taskInclude }>;
 
-function toItem(row: TaskRow): TaskItem {
+export function toItem(row: TaskRow): TaskItem {
   return {
     id: row.id,
     key: `${row.project.key}-${row.number}`,

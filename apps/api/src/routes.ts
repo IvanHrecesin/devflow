@@ -10,6 +10,8 @@ import { createAttachmentService } from './modules/attachments/attachments.servi
 import { requireAuth } from './modules/auth/auth.middleware.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { createAuthService } from './modules/auth/auth.service.js';
+import { dashboardRouter } from './modules/dashboard/dashboard.routes.js';
+import { createDashboardService } from './modules/dashboard/dashboard.service.js';
 import { commentsRouter } from './modules/comments/comments.routes.js';
 import { createCommentService } from './modules/comments/comments.service.js';
 import { healthRouter } from './modules/health/health.routes.js';
@@ -55,6 +57,7 @@ export function apiRouter(deps: AppDeps): Router {
         '/attachments': attachmentsRouter(attachments),
         '/labels': labelsRouter(createLabelService(deps)),
         '/activity': activityRouter(createActivityService(deps)),
+        '/dashboard': dashboardRouter(createDashboardService(deps)),
       },
     }),
   );

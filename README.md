@@ -2,7 +2,7 @@
 
 A project management SaaS for teams: workspaces, projects, Kanban boards, comments, notifications and dashboards.
 
-> **Status: early development.** Milestones 1–7 (scaffold, database, API foundation, authentication, workspaces, projects and tasks, collaboration and real-time) are done. The web app is not built yet. The sections below describe only what works today and are updated as each milestone lands.
+> **Status: early development.** Milestones 1–8 (the complete API: scaffold, database, authentication, workspaces, projects and tasks, collaboration, real-time, dashboard) are done. The web app is not built yet. The sections below describe only what works today and are updated as each milestone lands.
 
 ## Tech stack
 
@@ -277,6 +277,25 @@ Attachment bytes go through one interface, `FileStorage` ([file-storage.ts](apps
   3. Construct it in `server.ts`. No route or service changes; they only see `FileStorage`.
   4. Keep the bucket private: downloads stay behind the API's permission checks. Pre-signed URLs would be an optimisation for large files.
 
+## Dashboard
+
+`GET /api/workspaces/:id/dashboard?projectId=&days=30` (any member) returns everything the dashboard shows in one response, typed as `DashboardResponse` in `@devflow/shared`:
+
+| Field                     | Contents                                                                  |
+| ------------------------- | ------------------------------------------------------------------------- |
+| `totals`                  | total, open, done, overdue, due within 7 days, unassigned, assigned to me |
+| `byStatus`                | every status in board order, zeros included                               |
+| `byPriority`              | open tasks per priority, most urgent first, zeros included                |
+| `projects`                | active projects (≤ 50) with total, done, overdue and `progress` (0–1)     |
+| `throughput`              | one `{ date, created, completed }` per day for the last `days` (7–90)     |
+| `workload`                | open and overdue tasks per assignee, busiest first (≤ 20)                 |
+| `overdueTasks`, `myTasks` | the 10 most overdue open tasks, and the caller's next 10 by due date      |
+
+- Every figure is computed from the database on each request; nothing is hard-coded or cached. All queries run in one `REPEATABLE READ` transaction, so the numbers agree with each other even while people are editing (for example, `byStatus` always sums to `totals.total`).
+- Tasks in archived projects are excluded, unless `projectId` selects that project.
+- Days are UTC calendar days. "Overdue" means not done and due before today (UTC). "Completed" counts tasks by their `completedAt`, so a task that is reopened leaves the series.
+- A typical call on the demo data takes under 100 ms. `(workspaceId, createdAt)` and `(workspaceId, completedAt)` indexes keep the daily series cheap. The web app refetches the dashboard when a real-time task event arrives.
+
 ## Real-time updates
 
 Socket.IO runs on the API server at `/socket.io` (the Vite dev server proxies it). Event names and payloads are typed in `@devflow/shared` (`ServerToClientEvents`, `ClientToServerEvents`).
@@ -308,7 +327,7 @@ All variables are documented in [.env.example](.env.example). The API validates 
 5. ~~Workspaces, members, invitations, roles~~
 6. ~~Projects, tasks, labels, ordering, search/filters~~
 7. ~~Comments, notifications, real-time, attachments~~
-8. Dashboard endpoints
+8. ~~Dashboard endpoints~~
 9. Web app shell and auth
 10. Projects and Kanban board
 11. Comments, notifications, search, dashboard UI

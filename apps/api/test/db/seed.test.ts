@@ -74,6 +74,25 @@ describe('demo seed', () => {
     expect(unread).toBeGreaterThan(0);
   });
 
+  it('has consistent timestamps and recent activity for the dashboard charts', async () => {
+    const tasks = await prisma.task.findMany({
+      where: { workspace: { slug: 'acme' } },
+      select: { createdAt: true, completedAt: true },
+    });
+    for (const t of tasks) {
+      expect(t.createdAt.getTime()).toBeLessThanOrEqual(now.getTime());
+      if (t.completedAt) {
+        expect(t.completedAt.getTime()).toBeGreaterThan(t.createdAt.getTime());
+        expect(t.completedAt.getTime()).toBeLessThanOrEqual(now.getTime());
+      }
+    }
+    const twoWeeksAgo = now.getTime() - 14 * 24 * 3_600_000;
+    expect(tasks.filter((t) => t.createdAt.getTime() >= twoWeeksAgo).length).toBeGreaterThan(3);
+    expect(
+      tasks.filter((t) => t.completedAt && t.completedAt.getTime() >= twoWeeksAgo).length,
+    ).toBeGreaterThan(0);
+  });
+
   it('is idempotent', async () => {
     const before = await prisma.task.count();
     await seedDemoData(prisma, now);

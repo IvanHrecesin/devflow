@@ -200,9 +200,24 @@ async function seedProject(
   for (const [index, t] of def.tasks.entries()) {
     const reporterId = users[t.reporter];
     const assigneeId = t.assignee ? users[t.assignee] : null;
-    // Spread creation dates across the project's lifetime, oldest first.
-    const createdAt = timestampFromNow(now, (def.start ?? -10) + index, 9);
+    // Spread creation dates evenly from the project's start to yesterday,
+    // oldest first, so the dashboard's recent-activity charts have data.
+    // Planned projects may start in the future; their tasks were written during planning.
+    const start = Math.min(def.start ?? -10, -7);
+    const span = def.tasks.length > 1 ? (-1 - start) / (def.tasks.length - 1) : 0;
+    const createdOffset = Math.round(start + index * span);
+    const createdAt = timestampFromNow(now, createdOffset, 9);
     const isDone = t.status === 'DONE';
+    // Completed around the due date, but after creation and never in the future.
+    const completedAt = new Date(
+      Math.min(
+        Math.max(
+          timestampFromNow(now, Math.min(t.due ?? -1, -1), 16).getTime(),
+          createdAt.getTime() + 2 * 3_600_000,
+        ),
+        now.getTime() - 3_600_000,
+      ),
+    );
 
     const task = await tx.task.create({
       data: {
@@ -218,7 +233,7 @@ async function seedProject(
         reporterId,
         dueDate: t.due === undefined ? null : dateFromToday(now, t.due),
         estimate: t.estimate ?? null,
-        completedAt: isDone ? timestampFromNow(now, Math.min(t.due ?? -1, -1), 16) : null,
+        completedAt: isDone ? completedAt : null,
         createdAt,
         labels: {
           create: (t.labels ?? []).map((name) => {

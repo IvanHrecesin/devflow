@@ -277,6 +277,9 @@ model Task {
   @@index([workspaceId, assigneeId])
   @@index([workspaceId, dueDate])
   @@index([workspaceId, priority])
+  /// Dashboard throughput: tasks created / completed per day.
+  @@index([workspaceId, createdAt])
+  @@index([workspaceId, completedAt])
 }
 
 model Label {
