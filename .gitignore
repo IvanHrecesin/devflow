@@ -1,0 +1,20 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+*.log
+
+# Environment — only .env.example is committed
+.env
+.env.*
+!.env.example
+
+# Local attachment storage
+apps/api/storage/
+
+# Playwright
+playwright-report/
+test-results/
+
+.DS_Store
+Thumbs.db

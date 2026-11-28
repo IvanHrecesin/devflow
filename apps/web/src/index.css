@@ -1,0 +1,4 @@
+@import 'tailwindcss';
+
+/* Theme is toggled by a `dark` class on <html>; the design tokens land with the app shell. */
+@custom-variant dark (&:where(.dark, .dark *));

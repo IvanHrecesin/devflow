@@ -1,0 +1,14 @@
+packages:
+  - apps/*
+  - packages/*
+
+# Dependencies allowed to run install scripts (pnpm blocks all others).
+allowBuilds:
+  esbuild: true
+
+# Single source of truth for versions shared across packages.
+catalog:
+  typescript: 6.0.3
+  '@types/node': 26.6.11
+  vitest: 5.1.2
+  zod: 4.6.7
