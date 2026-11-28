@@ -2,7 +2,7 @@
 
 A project management SaaS for teams: workspaces, projects, Kanban boards, comments, notifications and dashboards.
 
-> **Status: early development.** Milestones 1–2 (scaffold, database) are done. The sections below describe only what works today and are updated as each milestone lands.
+> **Status: early development.** Milestones 1–3 (scaffold, database, API foundation) are done. The sections below describe only what works today and are updated as each milestone lands.
 
 ## Tech stack
 
@@ -20,8 +20,14 @@ A project management SaaS for teams: workspaces, projects, Kanban boards, commen
 apps/
   api/        Express API
     prisma/   schema, migrations, demo seed
-    src/      config (Zod-validated env), lib (db client, passwords)
-    test/     integration tests against the devflow_test database
+    src/
+      app.ts      Express app factory (middleware order, routers)
+      server.ts   process entry: env, logger, db, listen, shutdown
+      config/     Zod-validated environment
+      lib/        errors, validation, pagination, logger, db client, passwords
+      middleware/ error handler, JSON-only bodies
+      modules/    one folder per feature (routes → service → Prisma)
+    test/     integration tests (Supertest + devflow_test database)
   web/        React single-page app
 packages/
   shared/     Enums, Zod schemas and API types used by both apps
@@ -109,6 +115,28 @@ Postgres uses 5433 on the host so it does not collide with a locally installed P
 
 - **Integration tests** run against `devflow_test` (created by the Compose init script). They apply migrations once, truncate tables between tests, and refuse to run against any database whose name does not end in `_test`.
 
+## API conventions
+
+All endpoints live under `/api`. The app is assembled in [apps/api/src/app.ts](apps/api/src/app.ts) (no port binding, so tests drive it with Supertest) and started by `server.ts`, which also handles graceful shutdown.
+
+- **Errors** always have the same shape, with a stable machine-readable `code` (see `ERROR_CODES` in `@devflow/shared`):
+  ```json
+  {
+    "error": {
+      "code": "VALIDATION_ERROR",
+      "message": "…",
+      "details": [{ "path": "body.title", "message": "…" }],
+      "requestId": "…"
+    }
+  }
+  ```
+  Only deliberate `AppError`s and known library errors (malformed JSON, oversized body, Prisma unique/foreign-key/not-found) keep their message. Anything else becomes a generic `500 INTERNAL_ERROR`; the stack trace goes to the server log only.
+- **Validation:** handlers call `validateRequest(req, { params, query, body })` with Zod schemas and receive parsed, typed values. Unknown body keys are stripped. All problems are reported in one response.
+- **Pagination:** list endpoints take `?cursor=<id>&limit=<1-100>` (default 25) and return `{ items, nextCursor }`.
+- **Request ids:** every response has an `X-Request-Id` header (a well-formed upstream id is reused), also included in error bodies and logs.
+- **Security:** Helmet headers, `Cache-Control: no-store`, CORS limited to `WEB_ORIGIN` with credentials, 100 kB JSON body limit, and non-JSON request bodies are rejected with 415 (which also blocks form-based CSRF). Authorization headers, cookies, passwords and tokens are redacted from logs.
+- **Health:** `GET /api/health` returns 200 when the database answers and 503 otherwise.
+
 ## Environment
 
 All variables are documented in [.env.example](.env.example). The API validates them with Zod on startup and exits with a list of invalid variable names (never their values). A placeholder `JWT_ACCESS_SECRET` is rejected when `NODE_ENV=production`.
@@ -117,7 +145,7 @@ All variables are documented in [.env.example](.env.example). The API validates 
 
 1. ~~Monorepo scaffold, linting, env validation, Docker Compose~~
 2. ~~Prisma schema, migrations, seed data~~
-3. API foundation: app factory, errors, validation, test harness
+3. ~~API foundation: app factory, errors, validation, test harness~~
 4. Authentication
 5. Workspaces, members, invitations, roles
 6. Projects, tasks, labels, ordering, search/filters

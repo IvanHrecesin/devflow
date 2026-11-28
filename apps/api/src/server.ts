@@ -1,6 +1,9 @@
-import type { HealthResponse } from '@devflow/shared';
-import express from 'express';
+import { createApp } from './app.js';
 import { EnvValidationError, getEnv, type Env } from './config/env.js';
+import { createLogger } from './lib/logger.js';
+import { createPrismaClient } from './lib/prisma.js';
+
+const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 function loadEnvOrExit(): Env {
   try {
@@ -15,17 +18,43 @@ function loadEnvOrExit(): Env {
 }
 
 const env = loadEnvOrExit();
+const logger = createLogger(env);
+const prisma = createPrismaClient(env.DATABASE_URL);
+const app = createApp({ env, prisma, logger });
 
-// Minimal bootstrap for milestone 1. The full app factory (security headers,
-// CORS, error handling, routes) arrives with the API foundation milestone.
-const app = express();
-app.disable('x-powered-by');
-
-app.get('/api/health', (_req, res) => {
-  const body: HealthResponse = { status: 'ok', uptimeSeconds: Math.round(process.uptime()) };
-  res.json(body);
+const server = app.listen(env.API_PORT, () => {
+  logger.info({ port: env.API_PORT, env: env.NODE_ENV }, 'DevFlow API listening');
 });
 
-app.listen(env.API_PORT, () => {
-  console.info(`DevFlow API listening on http://localhost:${env.API_PORT} (${env.NODE_ENV})`);
+server.on('error', (err) => {
+  logger.fatal({ err }, 'HTTP server failed to start');
+  process.exit(1);
+});
+
+let shuttingDown = false;
+
+/** Stop accepting connections, let in-flight requests finish, then disconnect. */
+function shutdown(signal: NodeJS.Signals): void {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logger.info({ signal }, 'Shutting down');
+
+  const forceExit = setTimeout(() => {
+    logger.error('Graceful shutdown timed out; forcing exit');
+    process.exit(1);
+  }, SHUTDOWN_TIMEOUT_MS);
+  forceExit.unref();
+
+  server.close((closeError) => {
+    prisma
+      .$disconnect()
+      .catch((err: unknown) => logger.error({ err }, 'Error disconnecting from database'))
+      .finally(() => process.exit(closeError ? 1 : 0));
+  });
+}
+
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
+process.on('unhandledRejection', (reason) => {
+  logger.error({ err: reason }, 'Unhandled promise rejection');
 });

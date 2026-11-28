@@ -9,6 +9,11 @@ const envSchema = z
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
     API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+    /**
+     * Number of reverse proxies in front of the API. Controls how Express
+     * derives the client IP (used by rate limiting). 0 = trust no proxy headers.
+     */
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
 
     DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
 

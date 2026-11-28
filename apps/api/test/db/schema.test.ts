@@ -1,7 +1,12 @@
 import { generateKeyBetween, generateNKeysBetween } from 'fractional-indexing';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { Prisma } from '../../src/lib/prisma.js';
-import { disconnectTestPrisma, getTestPrisma, resetDatabase } from '../helpers/db.js';
+import {
+  countRowsInAllTables,
+  disconnectTestPrisma,
+  getTestPrisma,
+  resetDatabase,
+} from '../helpers/db.js';
 
 const prisma = getTestPrisma();
 
@@ -165,6 +170,83 @@ describe('check constraints', () => {
     await expect(
       prisma.label.create({ data: { workspaceId: f.workspace.id, name: 'x', color: 'red' } }),
     ).rejects.toThrow(/Label_color_hex/);
+  });
+});
+
+describe('test reset helper', () => {
+  it('clears every table, so no test can see data left by another', async () => {
+    const f = await createFixture();
+    const other = await prisma.user.create({
+      data: { email: 'other@example.com', name: 'Other', passwordHash: 'x' },
+    });
+    const task = await prisma.task.create({
+      data: { ...taskData(f, 1, 'a0'), assigneeId: other.id },
+    });
+    const label = await prisma.label.create({
+      data: { workspaceId: f.workspace.id, name: 'bug', color: '#ff0000' },
+    });
+    const future = new Date(Date.now() + 86_400_000);
+    await prisma.$transaction([
+      prisma.session.create({
+        data: {
+          userId: f.user.id,
+          familyId: f.user.id,
+          tokenHash: 'a'.repeat(64),
+          expiresAt: future,
+        },
+      }),
+      prisma.passwordResetToken.create({
+        data: { userId: other.id, tokenHash: 'b'.repeat(64), expiresAt: future },
+      }),
+      prisma.invitation.create({
+        data: {
+          workspaceId: f.workspace.id,
+          email: 'invitee@example.com',
+          tokenHash: 'c'.repeat(64),
+          invitedById: f.user.id,
+          expiresAt: future,
+        },
+      }),
+      prisma.projectMember.create({ data: { projectId: f.project.id, userId: other.id } }),
+      prisma.taskLabel.create({ data: { taskId: task.id, labelId: label.id } }),
+      prisma.comment.create({ data: { taskId: task.id, authorId: other.id, body: 'hi' } }),
+      prisma.activity.create({
+        data: {
+          workspaceId: f.workspace.id,
+          taskId: task.id,
+          actorId: other.id,
+          type: 'TASK_CREATED',
+        },
+      }),
+      prisma.notification.create({
+        data: {
+          userId: other.id,
+          workspaceId: f.workspace.id,
+          type: 'TASK_ASSIGNED',
+          taskId: task.id,
+        },
+      }),
+      prisma.attachment.create({
+        data: {
+          workspaceId: f.workspace.id,
+          taskId: task.id,
+          uploadedById: other.id,
+          fileName: 'a.png',
+          mimeType: 'image/png',
+          sizeBytes: 1,
+          storageKey: 'k1',
+        },
+      }),
+    ]);
+
+    const before = await countRowsInAllTables(prisma);
+    // Fails when a new table is added without a row here — extend the fixture.
+    expect(Object.entries(before).filter(([, rows]) => rows === 0)).toEqual([]);
+
+    await resetDatabase(prisma);
+
+    const after = await countRowsInAllTables(prisma);
+    expect(Object.entries(after).filter(([, rows]) => rows > 0)).toEqual([]);
   });
 });
 
