@@ -7,3 +7,4 @@ apps/api/prisma/migrations/
 
 # Project instructions, maintained by hand
 Claude.md
+apps/api/src/generated/

@@ -5,6 +5,9 @@ packages:
 # Dependencies allowed to run install scripts (pnpm blocks all others).
 allowBuilds:
   esbuild: true
+  argon2: true
+  prisma: true
+  '@prisma/engines': true
 
 # Single source of truth for versions shared across packages.
 catalog:
