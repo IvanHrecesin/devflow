@@ -29,6 +29,23 @@ export function canGrantRole(actor: Role, role: Role): boolean {
 }
 
 /**
+ * Projects and tasks are visible to every workspace member. Editing a project
+ * (and its team) is for admins and the project's own members; archiving is
+ * admin-only (enforced on the route).
+ */
+export function canEditProject(role: Role, isProjectMember: boolean): boolean {
+  return hasRoleAtLeast(role, 'ADMIN') || isProjectMember;
+}
+
+/** Any member may create and edit tasks; deleting is for the reporter or admins. */
+export function canDeleteTask(role: Role, isReporter: boolean): boolean {
+  return hasRoleAtLeast(role, 'ADMIN') || isReporter;
+}
+
+/** Any member may create labels; renaming and deleting affect everyone. */
+export const canManageLabels = (role: Role) => hasRoleAtLeast(role, 'ADMIN');
+
+/**
  * Whether `actor` may change the role of, or remove, a member whose current
  * role is `target`. Owners manage everyone; admins manage only members below
  * them. Leaving (acting on yourself) is handled separately.

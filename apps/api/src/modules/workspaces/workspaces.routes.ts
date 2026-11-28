@@ -29,10 +29,12 @@ interface Deps {
   prisma: PrismaClient;
   workspaces: WorkspaceService;
   invitations: InvitationService;
+  /** Feature routers mounted under /:workspaceId (projects, tasks, …). */
+  content: Record<string, Router>;
 }
 
 /** /api/workspaces — every route requires authentication (mounted behind requireAuth). */
-export function workspacesRouter({ prisma, workspaces, invitations }: Deps): Router {
+export function workspacesRouter({ prisma, workspaces, invitations, content }: Deps): Router {
   const router = Router();
   const perUser = (identifier: string, limit: number) =>
     createLimiter({
@@ -62,6 +64,9 @@ export function workspacesRouter({ prisma, workspaces, invitations }: Deps): Rou
   // Everything below is scoped to one workspace the caller belongs to.
   const scoped = Router({ mergeParams: true });
   router.use('/:workspaceId', requireWorkspaceMember(prisma), scoped);
+  for (const [path, contentRouter] of Object.entries(content)) {
+    scoped.use(path, contentRouter);
+  }
 
   scoped.get('/', async (req, res) => {
     const body: WorkspaceResponse = { workspace: await workspaces.get(getMembership(req)) };

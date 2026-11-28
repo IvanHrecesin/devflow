@@ -1,7 +1,8 @@
-import type { InvitationResponse } from '@devflow/shared';
+import type { InvitationResponse, LabelResponse, Paginated, TaskItem } from '@devflow/shared';
 import type { Express } from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestApp } from '../helpers/app.js';
+import { createProject, createTask } from '../helpers/content.js';
 import { disconnectTestPrisma, getTestPrisma, resetDatabase } from '../helpers/db.js';
 import {
   addMember,
@@ -24,6 +25,10 @@ let leo: TestUser;
 let acme: string;
 let northwind: string;
 let acmeInvitationId: string;
+let acmeProject: string;
+let acmeTask: string;
+let acmeLabel: string;
+let northwindProject: string;
 
 beforeAll(async () => {
   await resetDatabase();
@@ -39,6 +44,14 @@ beforeAll(async () => {
     .send({ email: 'new@example.com' })
     .expect(201);
   acmeInvitationId = (res.body as InvitationResponse).invitation.id;
+  acmeProject = (await createProject(app, ava, acme, { key: 'WEB' })).id;
+  acmeTask = (await createTask(app, ava, acme, { projectId: acmeProject, title: 'Secret' })).id;
+  const label = await as(app, ava)
+    .post(`/api/workspaces/${acme}/labels`)
+    .send({ name: 'Bug', color: '#ef4444' })
+    .expect(201);
+  acmeLabel = (label.body as LabelResponse).label.id;
+  northwindProject = (await createProject(app, leo, northwind, { key: 'NW' })).id;
 });
 
 afterAll(async () => {
@@ -65,6 +78,25 @@ describe('an owner of another workspace gets 404 on everything in Acme', () => {
       'DELETE invitation',
       (api) => api.delete(`/api/workspaces/${acme}/invitations/${acmeInvitationId}`),
     ],
+    ['GET projects', (api) => api.get(`/api/workspaces/${acme}/projects`)],
+    ['GET project', (api) => api.get(`/api/workspaces/${acme}/projects/${acmeProject}`)],
+    [
+      'POST project',
+      (api) => api.post(`/api/workspaces/${acme}/projects`).send({ key: 'EVIL', name: 'x' }),
+    ],
+    ['GET tasks', (api) => api.get(`/api/workspaces/${acme}/tasks`)],
+    ['GET task', (api) => api.get(`/api/workspaces/${acme}/tasks/${acmeTask}`)],
+    [
+      'PATCH task',
+      (api) => api.patch(`/api/workspaces/${acme}/tasks/${acmeTask}`).send({ title: 'Pwned' }),
+    ],
+    [
+      'move task',
+      (api) => api.post(`/api/workspaces/${acme}/tasks/${acmeTask}/move`).send({ status: 'DONE' }),
+    ],
+    ['DELETE task', (api) => api.delete(`/api/workspaces/${acme}/tasks/${acmeTask}`)],
+    ['GET labels', (api) => api.get(`/api/workspaces/${acme}/labels`)],
+    ['GET activity', (api) => api.get(`/api/workspaces/${acme}/activity`)],
   ];
 
   it.each(routes)('%s', async (_label, call) => {
@@ -82,6 +114,9 @@ describe('an owner of another workspace gets 404 on everything in Acme', () => {
     });
     expect(invitation.revokedAt).toBeNull();
     expect(await prisma.invitation.count({ where: { email: 'leo2@example.com' } })).toBe(0);
+    const task = await prisma.task.findUniqueOrThrow({ where: { id: acmeTask } });
+    expect(task).toMatchObject({ title: 'Secret', status: 'TODO' });
+    expect(await prisma.project.count({ where: { workspaceId: acme } })).toBe(1);
   });
 });
 
@@ -103,5 +138,50 @@ describe("Acme ids used through Leo's own workspace", () => {
       .expect(404);
     await as(app, leo).delete(`/api/workspaces/${northwind}/members/${priya.id}`).expect(404);
     expect(await roleOf(acme, priya)).toBe('MEMBER');
+  });
+});
+
+describe("Acme content referenced from Leo's own workspace", () => {
+  const nw = () => `/api/workspaces/${northwind}`;
+
+  it('cannot read, edit, move or delete an Acme task by id', async () => {
+    const api = as(app, leo);
+    const results = [
+      await api.get(`${nw()}/tasks/${acmeTask}`),
+      await api.patch(`${nw()}/tasks/${acmeTask}`).send({ title: 'Pwned' }),
+      await api.post(`${nw()}/tasks/${acmeTask}/move`).send({ status: 'DONE' }),
+      await api.delete(`${nw()}/tasks/${acmeTask}`),
+      await api.get(`${nw()}/projects/${acmeProject}`),
+      await api.post(`${nw()}/projects/${acmeProject}/members`).send({ userId: leo.id }),
+      await api.patch(`${nw()}/labels/${acmeLabel}`).send({ name: 'x' }),
+    ];
+    expect(results.map((r) => r.status)).toEqual([404, 404, 404, 404, 404, 404, 404]);
+    const task = await prisma.task.findUniqueOrThrow({ where: { id: acmeTask } });
+    expect(task).toMatchObject({ title: 'Secret', status: 'TODO' });
+  });
+
+  it('cannot create a task in an Acme project or attach Acme labels or people', async () => {
+    const api = as(app, leo);
+    await api.post(`${nw()}/tasks`).send({ projectId: acmeProject, title: 'x' }).expect(404);
+    await api
+      .post(`${nw()}/tasks`)
+      .send({ projectId: northwindProject, title: 'x', labelIds: [acmeLabel] })
+      .expect(400);
+    await api
+      .post(`${nw()}/tasks`)
+      .send({ projectId: northwindProject, title: 'x', assigneeId: ava.id })
+      .expect(400);
+  });
+
+  it('finds nothing of Acme by filtering on its ids or searching', async () => {
+    const res = await as(app, leo)
+      .get(`${nw()}/tasks`)
+      .query({ projectId: acmeProject, includeArchived: true })
+      .expect(200);
+    expect((res.body as Paginated<TaskItem>).items).toEqual([]);
+    const search = await as(app, leo).get(`${nw()}/tasks`).query({ q: 'Secret' }).expect(200);
+    expect((search.body as Paginated<TaskItem>).items).toEqual([]);
+    const byKey = await as(app, leo).get(`${nw()}/tasks`).query({ q: 'WEB-1' }).expect(200);
+    expect((byKey.body as Paginated<TaskItem>).items).toEqual([]);
   });
 });

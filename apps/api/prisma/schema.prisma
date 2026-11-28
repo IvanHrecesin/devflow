@@ -270,7 +270,9 @@ model Task {
   notifications Notification[]
 
   @@unique([projectId, number])
-  @@index([projectId, status, position])
+  /// One task per slot in a column. Moves serialise on the project row, so a
+  /// violation means a bug, and surfaces as 409 instead of silent misordering.
+  @@unique([projectId, status, position])
   @@index([workspaceId, status])
   @@index([workspaceId, assigneeId])
   @@index([workspaceId, dueDate])

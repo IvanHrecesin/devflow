@@ -2,7 +2,7 @@
 
 A project management SaaS for teams: workspaces, projects, Kanban boards, comments, notifications and dashboards.
 
-> **Status: early development.** Milestones 1–5 (scaffold, database, API foundation, authentication, workspaces) are done. The sections below describe only what works today and are updated as each milestone lands.
+> **Status: early development.** Milestones 1–6 (scaffold, database, API foundation, authentication, workspaces, projects and tasks) are done. The web app is not built yet. The sections below describe only what works today and are updated as each milestone lands.
 
 ## Tech stack
 
@@ -111,6 +111,8 @@ Postgres uses 5433 on the host so it does not collide with a locally installed P
   - `Task.position` uses `COLLATE "C"`. Positions are [fractional-index](https://www.npmjs.com/package/fractional-indexing) keys, which must sort by byte value; locale collations on glibc/ICU servers would misorder them.
   - `CHECK` constraints for lower-cased emails, project key format, label colours, non-negative estimates and ordered project dates.
 
+  `(projectId, status, position)` is unique, so two tasks can never share a slot in a board column.
+
   When creating a later migration, run `prisma migrate dev --create-only`, review the SQL, then apply it.
 
 - **Integration tests** run against `devflow_test` (created by the Compose init script). They apply migrations once, clear tables between tests, and refuse to run against any database whose name does not end in `_test`.
@@ -201,6 +203,45 @@ Every route below requires an access token. Routes under `/api/workspaces/:works
 
 **Switching workspaces** is client-side: the web app lists the caller's workspaces and sends the chosen id in each URL; the server re-checks membership on every request.
 
+## Projects, tasks and labels
+
+All routes live under `/api/workspaces/:workspaceId` and inherit the membership check above. Every lookup is scoped to the workspace in the URL, so an id from another workspace is a 404, and assignees, labels and project members must belong to the same workspace (400 otherwise).
+
+| Endpoint                                                    | Who                                                       |
+| ----------------------------------------------------------- | --------------------------------------------------------- |
+| `GET /projects?archived=false\|true\|all` (paginated)       | member                                                    |
+| `POST /projects` (`key` like `WEB`, fixed later)            | member (joins the project team)                           |
+| `GET/PATCH /projects/:projectId`                            | read: member; edit: admin or the team                     |
+| `POST /projects/:projectId/archive` / `unarchive`           | admin, owner                                              |
+| `GET/POST /projects/:projectId/members`, `DELETE …/:userId` | read: member; change: admin or the team; anyone may leave |
+| `GET /tasks` (search, filters, paginated)                   | member                                                    |
+| `POST /tasks`, `GET/PATCH /tasks/:taskId`                   | member                                                    |
+| `POST /tasks/:taskId/move`                                  | member                                                    |
+| `DELETE /tasks/:taskId`                                     | the reporter, admin, owner                                |
+| `GET/POST /labels`                                          | member                                                    |
+| `PATCH/DELETE /labels/:labelId`                             | admin, owner                                              |
+| `GET /activity?projectId=&taskId=` (newest first)           | member                                                    |
+
+- **Visibility:** every workspace member can see every project and task; the project team marks who works on it.
+- **Archived projects** are hidden from default lists and read-only. Task and project changes return 409 until the project is unarchived.
+- **Task ids** such as `WEB-12` come from a per-project counter, incremented under a lock, so concurrent creates never collide.
+- **Board order.** `position` is a [fractional-index](https://www.npmjs.com/package/fractional-indexing) key, so a move rewrites one row. `POST /tasks/:id/move` takes `{ status, afterTaskId? | beforeTaskId? }`: `afterTaskId: null` means the top of the column, and no anchor means the bottom.
+  - Moves lock the project row. The server takes the anchor from the client and re-reads its neighbour on the other side, so two people dropping into the same gap from stale screens get distinct slots.
+  - If the anchor has left the column, the response is 409 and the client should refetch.
+  - Changing `status` through `PATCH` appends the task to the bottom of the new column.
+  - When splitting a gap would make a key longer than 48 characters, the column is re-spaced inside the same transaction.
+- **Search and filters** (`GET /tasks`):
+  - **`q`:** matches the title or description (case-insensitive), or a key like `web-12`.
+  - **`projectId`, `status`, `priority`, `labelId`:** accept comma lists or repeated parameters.
+  - **`assignee`:** user ids plus `me` and `none`.
+  - **Dates:** `dueFrom`/`dueTo` select a range; `overdue=true` means not done and due before today (UTC).
+  - **`includeArchived`:** tasks of archived projects are hidden unless this is set.
+  - **`sort`:** `newest` (default), `updated`, `due`, `priority`, or `position` (board order: pass `projectId` and `status` to read a column).
+  - **Paging:** every sort ends with the id, so cursor paging never skips or repeats a task. Text search uses `ILIKE`; at large scale, add a `pg_trgm` index or a search engine.
+- **Activity** records project and task creation, archiving, field changes (`{ changes: { field: { from, to } } }`, with descriptions recorded only as "changed"), status moves and deletions. A deleted task's history stays in the feed.
+- **Notifications** are written for assignment and status changes (never for your own actions); the endpoints to read them come in milestone 7.
+- **Labels** are capped at 100 per workspace, so their list is not paginated.
+
 ## Environment
 
 All variables are documented in [.env.example](.env.example). The API validates them with Zod on startup and exits with a list of invalid variable names (never their values). A placeholder `JWT_ACCESS_SECRET` is rejected when `NODE_ENV=production`.
@@ -212,7 +253,7 @@ All variables are documented in [.env.example](.env.example). The API validates 
 3. ~~API foundation: app factory, errors, validation, test harness~~
 4. ~~Authentication~~
 5. ~~Workspaces, members, invitations, roles~~
-6. Projects, tasks, labels, ordering, search/filters
+6. ~~Projects, tasks, labels, ordering, search/filters~~
 7. Comments, notifications, real-time, attachments
 8. Dashboard endpoints
 9. Web app shell and auth
