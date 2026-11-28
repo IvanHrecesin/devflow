@@ -2,7 +2,7 @@
 
 A project management SaaS for teams: workspaces, projects, Kanban boards, comments, notifications and dashboards.
 
-> **Status: early development.** Milestones 1–6 (scaffold, database, API foundation, authentication, workspaces, projects and tasks) are done. The web app is not built yet. The sections below describe only what works today and are updated as each milestone lands.
+> **Status: early development.** Milestones 1–7 (scaffold, database, API foundation, authentication, workspaces, projects and tasks, collaboration and real-time) are done. The web app is not built yet. The sections below describe only what works today and are updated as each milestone lands.
 
 ## Tech stack
 
@@ -239,8 +239,61 @@ All routes live under `/api/workspaces/:workspaceId` and inherit the membership 
   - **`sort`:** `newest` (default), `updated`, `due`, `priority`, or `position` (board order: pass `projectId` and `status` to read a column).
   - **Paging:** every sort ends with the id, so cursor paging never skips or repeats a task. Text search uses `ILIKE`; at large scale, add a `pg_trgm` index or a search engine.
 - **Activity** records project and task creation, archiving, field changes (`{ changes: { field: { from, to } } }`, with descriptions recorded only as "changed"), status moves and deletions. A deleted task's history stays in the feed.
-- **Notifications** are written for assignment and status changes (never for your own actions); the endpoints to read them come in milestone 7.
+- **Notifications** are written for assignment, status changes and comments, never for your own actions (see below).
 - **Labels** are capped at 100 per workspace, so their list is not paginated.
+
+## Comments, notifications and attachments
+
+| Endpoint                                                               | Who                        |
+| ---------------------------------------------------------------------- | -------------------------- |
+| `GET/POST /workspaces/:id/tasks/:taskId/comments` (oldest first)       | member                     |
+| `PATCH …/comments/:commentId`                                          | the author                 |
+| `DELETE …/comments/:commentId`                                         | the author, admin, owner   |
+| `GET /workspaces/:id/tasks/:taskId/attachments`                        | member                     |
+| `POST /workspaces/:id/tasks/:taskId/attachments` (multipart)           | member                     |
+| `GET /workspaces/:id/attachments/:attachmentId/content`                | member                     |
+| `DELETE /workspaces/:id/attachments/:attachmentId`                     | the uploader, admin, owner |
+| `GET /api/notifications?workspaceId=&unread=` (newest first)           | the recipient              |
+| `GET /api/notifications/unread-count?workspaceId=`                     | the recipient              |
+| `POST /api/notifications/:id/read`, `POST /api/notifications/read-all` | the recipient              |
+
+- **Comments** notify the task's assignee and reporter and appear in the activity feed with a short excerpt. Like tasks, they are read-only in archived projects.
+- **Notifications** only ever match the caller's own rows. Leaving or being removed from a workspace deletes that workspace's notifications.
+- **Attachments** are sent as `multipart/form-data` with a single `file` field (the only non-JSON route; it needs a bearer token, so a cross-site form cannot upload).
+  - **Size:** the upload is streamed straight to storage and capped at `MAX_UPLOAD_BYTES` (default 10 MB). An oversized upload is cut off with 413 and nothing is kept. A task can hold up to 50 attachments.
+  - **File names** are cleaned: directories, control characters and bidi overrides are removed.
+  - **Types and serving:** a file is treated as an image only if its first bytes say PNG, JPEG, GIF or WebP. Only those images are served inline; everything else, including SVG and HTML, downloads as `application/octet-stream` with `Content-Disposition: attachment`, a sandboxing CSP and `nosniff`, so an upload can never run script on the API's origin.
+  - **Downloads need the bearer token,** so the web app fetches them as blobs.
+  - **Deleting** an attachment, its task or its workspace also deletes the stored bytes, after the database change commits.
+
+### File storage
+
+Attachment bytes go through one interface, `FileStorage` ([file-storage.ts](apps/api/src/storage/file-storage.ts)). Storage keys are `<workspaceId>/<random uuid>` and are never built from user input; the local driver also checks that every path stays inside its root.
+
+- **Development:** `STORAGE_DRIVER=local` writes under `STORAGE_LOCAL_DIR` (default `./storage`, relative to `apps/api`, git-ignored). Writes go to a temporary file that is renamed when complete, so a failed upload leaves nothing behind.
+- **Switching to object storage** (S3, R2, GCS, MinIO):
+  1. Implement `FileStorage` with the provider's SDK: `put` streams a multipart upload (for S3, `@aws-sdk/lib-storage`'s `Upload`), `get` returns the object's body stream, `delete` deletes the object, and `deletePrefix` lists `<prefix>/` and deletes in batches.
+  2. Add the driver to `STORAGE_DRIVER` and its settings (bucket, region, credentials) to the env schema.
+  3. Construct it in `server.ts`. No route or service changes; they only see `FileStorage`.
+  4. Keep the bucket private: downloads stay behind the API's permission checks. Pre-signed URLs would be an optimisation for large files.
+
+## Real-time updates
+
+Socket.IO runs on the API server at `/socket.io` (the Vite dev server proxies it). Event names and payloads are typed in `@devflow/shared` (`ServerToClientEvents`, `ClientToServerEvents`).
+
+```ts
+const socket = io({ auth: { token: accessToken } });
+await socket.emitWithAck('workspace:subscribe', { workspaceId }); // { ok: true } for members
+socket.on('task.updated', ({ task, actorId }) => {
+  /* … */
+});
+```
+
+- **Connecting** needs a valid access token whose session is still live. The socket is disconnected when that token expires (after a `session.expired` event); the client refreshes and reconnects. Signing out, refresh-token reuse detection and password resets disconnect the affected sockets immediately.
+- **Workspace events** (`task.created`, `task.updated`, `task.deleted`, `project.changed`, `comment.*`, `attachment.*`) reach only sockets that subscribed, and subscribing checks membership; non-members get `NOT_FOUND`, exactly like unknown ids. Removing a member takes their sockets out of the room at once and sends them `workspace.access-revoked`.
+- **Personal events** (`notification.created`, `workspace.access-revoked`) go to the user's own sockets without subscribing.
+- **Ordering with the database:** events are queued during the transaction and sent only after it commits, so clients never see a change that was rolled back. Each event carries `actorId`, so a client can ignore echoes of its own changes.
+- **Scaling out:** with more than one API instance, add the Socket.IO Redis adapter in `socket-server.ts` so events reach sockets connected to other instances.
 
 ## Environment
 
@@ -254,7 +307,7 @@ All variables are documented in [.env.example](.env.example). The API validates 
 4. ~~Authentication~~
 5. ~~Workspaces, members, invitations, roles~~
 6. ~~Projects, tasks, labels, ordering, search/filters~~
-7. Comments, notifications, real-time, attachments
+7. ~~Comments, notifications, real-time, attachments~~
 8. Dashboard endpoints
 9. Web app shell and auth
 10. Projects and Kanban board

@@ -12,7 +12,11 @@ const claims = {
 describe('access tokens', () => {
   it('round-trips the claims', async () => {
     const token = await signAccessToken(claims, config);
-    await expect(verifyAccessToken(token, secret)).resolves.toEqual(claims);
+    const verified = await verifyAccessToken(token, secret);
+    expect(verified).toMatchObject(claims);
+    const ttlMs = (verified?.expiresAt.getTime() ?? 0) - Date.now();
+    expect(ttlMs).toBeGreaterThan(890_000);
+    expect(ttlMs).toBeLessThanOrEqual(900_000);
   });
 
   it('rejects an expired token', async () => {

@@ -3,7 +3,7 @@ import type { Express } from 'express';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { MAX_POSITION_LENGTH } from '../../src/modules/tasks/ordering.js';
 import { createTaskService } from '../../src/modules/tasks/tasks.service.js';
-import { createTestApp } from '../helpers/app.js';
+import { createTestApp, createTestDeps } from '../helpers/app.js';
 import { column, createProject, createTask } from '../helpers/content.js';
 import { disconnectTestPrisma, getTestPrisma, resetDatabase } from '../helpers/db.js';
 import { as, createWorkspace, signUp, type TestUser } from '../helpers/workspaces.js';
@@ -95,7 +95,7 @@ describe('POST /tasks/:id/move', () => {
   });
 
   it('serialises concurrent moves on the project row', async () => {
-    const service = createTaskService({ prisma });
+    const service = createTaskService(createTestDeps());
     const membership = { workspaceId: ws, userId: ava.id, role: 'OWNER' as const };
     let finished = false;
     let pending!: Promise<unknown>;

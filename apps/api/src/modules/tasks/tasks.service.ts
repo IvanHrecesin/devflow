@@ -10,11 +10,15 @@ import type { z } from 'zod';
 import { formatNullableDate, parseDateOnly, todayUtc } from '../../lib/dates.js';
 import { badRequest, conflict, forbidden, notFound, ValidationError } from '../../lib/errors.js';
 import { pageArgs, toPage, type PaginationQuery } from '../../lib/pagination.js';
+import type { Logger } from '../../lib/logger.js';
 import type { Prisma, PrismaClient } from '../../lib/prisma.js';
 import { toUserRef, userRefSelect, type Tx } from '../../lib/selects.js';
 import { diffFields } from '../activity/activity.service.js';
 import { notify } from '../notifications/notify.js';
 import { archivedProject } from '../projects/projects.service.js';
+import type { RealtimeHub } from '../../realtime/hub.js';
+import { afterCommit, type Outbox } from '../../realtime/outbox.js';
+import type { FileStorage } from '../../storage/file-storage.js';
 import { canDeleteTask } from '../workspaces/permissions.js';
 import type { WorkspaceMembership } from '../workspaces/workspace-access.js';
 import { evenlySpacedKeys, keyBetween, needsRebalance } from './ordering.js';
@@ -293,9 +297,21 @@ export type UpdateTaskData = Partial<Omit<CreateTaskData, 'projectId' | 'labelId
   labelIds?: string[] | undefined;
 };
 
+export interface TaskServiceDeps {
+  prisma: PrismaClient;
+  realtime: RealtimeHub;
+  storage: FileStorage;
+  logger: Logger;
+}
+
 export type TaskService = ReturnType<typeof createTaskService>;
 
-export function createTaskService({ prisma }: { prisma: PrismaClient }) {
+export function createTaskService({ prisma, realtime, storage, logger }: TaskServiceDeps) {
+  const onSideEffectError = (err: unknown) =>
+    logger.error({ err }, 'Post-commit step failed after a task change');
+  const committed = <T>(work: (outbox: Outbox) => Promise<T>) =>
+    afterCommit(realtime, onSideEffectError, work);
+
   async function load(db: Db, workspaceId: string, taskId: string): Promise<TaskRow> {
     const row = await db.task.findFirst({
       where: { id: taskId, workspaceId },
@@ -307,17 +323,33 @@ export function createTaskService({ prisma }: { prisma: PrismaClient }) {
 
   async function notifyStatusChange(
     tx: Tx,
+    outbox: Outbox,
     membership: WorkspaceMembership,
     row: TaskRow,
     to: TaskStatus,
   ) {
-    await notify(tx, {
-      type: 'TASK_STATUS_CHANGED',
+    outbox.notifications(
+      await notify(tx, {
+        type: 'TASK_STATUS_CHANGED',
+        workspaceId: membership.workspaceId,
+        actorId: membership.userId,
+        recipients: [row.assigneeId, row.reporterId],
+        taskId: row.id,
+        data: { key: `${row.project.key}-${row.number}`, title: row.title, from: row.status, to },
+      }),
+    );
+  }
+
+  function announce(
+    outbox: Outbox,
+    membership: WorkspaceMembership,
+    task: TaskDetail,
+    created = false,
+  ) {
+    outbox.toWorkspace(membership.workspaceId, created ? 'task.created' : 'task.updated', {
       workspaceId: membership.workspaceId,
       actorId: membership.userId,
-      recipients: [row.assigneeId, row.reporterId],
-      taskId: row.id,
-      data: { key: `${row.project.key}-${row.number}`, title: row.title, from: row.status, to },
+      task,
     });
   }
 
@@ -342,54 +374,60 @@ export function createTaskService({ prisma }: { prisma: PrismaClient }) {
       const assignee = await resolveAssignee(prisma, workspaceId, input.assigneeId);
       const labels = await resolveLabels(prisma, workspaceId, input.labelIds);
 
-      return prisma.$transaction(async (tx) => {
-        const project = await lockProject(tx, workspaceId, input.projectId);
-        const { taskCounter: number } = await tx.project.update({
-          where: { id: input.projectId },
-          data: { taskCounter: { increment: 1 } },
-          select: { taskCounter: true },
-        });
-        const position = await positionFor(tx, input.projectId, input.status, undefined, {});
-        const task = await tx.task.create({
-          data: {
-            workspaceId,
-            projectId: input.projectId,
-            number,
-            title: input.title,
-            description: input.description ?? null,
-            status: input.status,
-            priority: input.priority,
-            position,
-            assigneeId: assignee?.id ?? null,
-            reporterId: userId,
-            dueDate: input.dueDate ? parseDateOnly(input.dueDate) : null,
-            estimate: input.estimate ?? null,
-            completedAt: completedAtFor(null, input.status, null),
-            labels: { create: labels.map((l) => ({ labelId: l.id })) },
-          },
-          include: taskInclude,
-        });
-        const key = `${project.key}-${number}`;
-        await tx.activity.create({
-          data: {
-            workspaceId,
-            projectId: input.projectId,
-            taskId: task.id,
-            actorId: userId,
-            type: 'TASK_CREATED',
-            data: { key, title: task.title },
-          },
-        });
-        await notify(tx, {
-          type: 'TASK_ASSIGNED',
-          workspaceId,
-          actorId: userId,
-          recipients: [task.assigneeId],
-          taskId: task.id,
-          data: { key, title: task.title },
-        });
-        return toDetail(task);
-      });
+      return committed((outbox) =>
+        prisma.$transaction(async (tx) => {
+          const project = await lockProject(tx, workspaceId, input.projectId);
+          const { taskCounter: number } = await tx.project.update({
+            where: { id: input.projectId },
+            data: { taskCounter: { increment: 1 } },
+            select: { taskCounter: true },
+          });
+          const position = await positionFor(tx, input.projectId, input.status, undefined, {});
+          const task = await tx.task.create({
+            data: {
+              workspaceId,
+              projectId: input.projectId,
+              number,
+              title: input.title,
+              description: input.description ?? null,
+              status: input.status,
+              priority: input.priority,
+              position,
+              assigneeId: assignee?.id ?? null,
+              reporterId: userId,
+              dueDate: input.dueDate ? parseDateOnly(input.dueDate) : null,
+              estimate: input.estimate ?? null,
+              completedAt: completedAtFor(null, input.status, null),
+              labels: { create: labels.map((l) => ({ labelId: l.id })) },
+            },
+            include: taskInclude,
+          });
+          const key = `${project.key}-${number}`;
+          await tx.activity.create({
+            data: {
+              workspaceId,
+              projectId: input.projectId,
+              taskId: task.id,
+              actorId: userId,
+              type: 'TASK_CREATED',
+              data: { key, title: task.title },
+            },
+          });
+          outbox.notifications(
+            await notify(tx, {
+              type: 'TASK_ASSIGNED',
+              workspaceId,
+              actorId: userId,
+              recipients: [task.assigneeId],
+              taskId: task.id,
+              data: { key, title: task.title },
+            }),
+          );
+          const detail = toDetail(task);
+          announce(outbox, membership, detail, true);
+          return detail;
+        }),
+      );
     },
 
     async update(
@@ -408,93 +446,97 @@ export function createTaskService({ prisma }: { prisma: PrismaClient }) {
           ? undefined
           : await resolveLabels(prisma, workspaceId, input.labelIds);
 
-      return prisma.$transaction(async (tx) => {
-        await lockProject(tx, workspaceId, current.projectId);
-        const row = await load(tx, workspaceId, taskId); // fresh, under the lock
+      return committed((outbox) =>
+        prisma.$transaction(async (tx) => {
+          await lockProject(tx, workspaceId, current.projectId);
+          const row = await load(tx, workspaceId, taskId); // fresh, under the lock
 
-        const statusChanged = input.status !== undefined && input.status !== row.status;
-        const before = {
-          title: row.title,
-          description: row.description,
-          priority: row.priority,
-          assignee: row.assignee ? { id: row.assignee.id, name: row.assignee.name } : null,
-          dueDate: formatNullableDate(row.dueDate),
-          estimate: row.estimate,
-          labels: row.labels.map((l) => l.label.name),
-        };
-        const changes = diffFields(
-          before,
-          {
-            title: input.title,
-            description: input.description,
-            priority: input.priority,
-            assignee: assignee === undefined ? undefined : assignee,
-            dueDate: input.dueDate,
-            estimate: input.estimate,
-            labels: labels?.map((l) => l.name),
-          },
-          ['description'],
-        );
-        if (!statusChanged && Object.keys(changes).length === 0) return toDetail(row);
-
-        if (labels !== undefined && 'labels' in changes) {
-          await tx.taskLabel.deleteMany({ where: { taskId } });
-          await tx.taskLabel.createMany({ data: labels.map((l) => ({ taskId, labelId: l.id })) });
-        }
-        const newStatus = input.status ?? row.status;
-        const updated = await tx.task.update({
-          where: { id: taskId },
-          data: {
-            ...(input.title !== undefined && { title: input.title }),
-            ...(input.description !== undefined && { description: input.description }),
-            ...(input.priority !== undefined && { priority: input.priority }),
-            ...(assignee !== undefined && { assigneeId: assignee?.id ?? null }),
-            ...(input.dueDate !== undefined && {
-              dueDate: input.dueDate ? parseDateOnly(input.dueDate) : null,
-            }),
-            ...(input.estimate !== undefined && { estimate: input.estimate }),
-            ...(statusChanged && {
-              status: newStatus,
-              position: await positionFor(tx, row.projectId, newStatus, taskId, {}),
-              completedAt: completedAtFor(row.status, newStatus, row.completedAt),
-            }),
-          },
-          include: taskInclude,
-        });
-
-        const key = `${row.project.key}-${row.number}`;
-        const activity = { workspaceId, projectId: row.projectId, taskId, actorId: userId };
-        if (Object.keys(changes).length > 0) {
-          await tx.activity.create({
-            data: {
-              ...activity,
-              type: 'TASK_UPDATED',
-              data: { key, changes: changes },
+          const statusChanged = input.status !== undefined && input.status !== row.status;
+          const before = {
+            title: row.title,
+            description: row.description,
+            priority: row.priority,
+            assignee: row.assignee ? { id: row.assignee.id, name: row.assignee.name } : null,
+            dueDate: formatNullableDate(row.dueDate),
+            estimate: row.estimate,
+            labels: row.labels.map((l) => l.label.name),
+          };
+          const changes = diffFields(
+            before,
+            {
+              title: input.title,
+              description: input.description,
+              priority: input.priority,
+              assignee,
+              dueDate: input.dueDate,
+              estimate: input.estimate,
+              labels: labels?.map((l) => l.name),
             },
-          });
-        }
-        if (statusChanged) {
-          await tx.activity.create({
+            ['description'],
+          );
+          if (!statusChanged && Object.keys(changes).length === 0) return toDetail(row);
+
+          if (labels !== undefined && 'labels' in changes) {
+            await tx.taskLabel.deleteMany({ where: { taskId } });
+            await tx.taskLabel.createMany({
+              data: labels.map((l) => ({ taskId, labelId: l.id })),
+            });
+          }
+          const newStatus = input.status ?? row.status;
+          const updated = await tx.task.update({
+            where: { id: taskId },
             data: {
-              ...activity,
-              type: 'TASK_MOVED',
-              data: { key, from: row.status, to: newStatus },
+              ...(input.title !== undefined && { title: input.title }),
+              ...(input.description !== undefined && { description: input.description }),
+              ...(input.priority !== undefined && { priority: input.priority }),
+              ...(assignee !== undefined && { assigneeId: assignee?.id ?? null }),
+              ...(input.dueDate !== undefined && {
+                dueDate: input.dueDate ? parseDateOnly(input.dueDate) : null,
+              }),
+              ...(input.estimate !== undefined && { estimate: input.estimate }),
+              ...(statusChanged && {
+                status: newStatus,
+                position: await positionFor(tx, row.projectId, newStatus, taskId, {}),
+                completedAt: completedAtFor(row.status, newStatus, row.completedAt),
+              }),
             },
+            include: taskInclude,
           });
-          await notifyStatusChange(tx, membership, row, newStatus);
-        }
-        if ('assignee' in changes && assignee) {
-          await notify(tx, {
-            type: 'TASK_ASSIGNED',
-            workspaceId,
-            actorId: userId,
-            recipients: [assignee.id],
-            taskId,
-            data: { key, title: updated.title },
-          });
-        }
-        return toDetail(updated);
-      });
+
+          const key = `${row.project.key}-${row.number}`;
+          const activity = { workspaceId, projectId: row.projectId, taskId, actorId: userId };
+          if (Object.keys(changes).length > 0) {
+            await tx.activity.create({
+              data: { ...activity, type: 'TASK_UPDATED', data: { key, changes } },
+            });
+          }
+          if (statusChanged) {
+            await tx.activity.create({
+              data: {
+                ...activity,
+                type: 'TASK_MOVED',
+                data: { key, from: row.status, to: newStatus },
+              },
+            });
+            await notifyStatusChange(tx, outbox, membership, row, newStatus);
+          }
+          if ('assignee' in changes && assignee) {
+            outbox.notifications(
+              await notify(tx, {
+                type: 'TASK_ASSIGNED',
+                workspaceId,
+                actorId: userId,
+                recipients: [assignee.id],
+                taskId,
+                data: { key, title: updated.title },
+              }),
+            );
+          }
+          const detail = toDetail(updated);
+          announce(outbox, membership, detail);
+          return detail;
+        }),
+      );
     },
 
     /** Moves a task within or between status columns (drag and drop). */
@@ -506,37 +548,45 @@ export function createTaskService({ prisma }: { prisma: PrismaClient }) {
       const { workspaceId, userId } = membership;
       const current = await load(prisma, workspaceId, taskId);
 
-      return prisma.$transaction(async (tx) => {
-        await lockProject(tx, workspaceId, current.projectId);
-        const row = await load(tx, workspaceId, taskId);
-        const position = await positionFor(tx, row.projectId, input.status, taskId, input);
-        const statusChanged = input.status !== row.status;
+      return committed((outbox) =>
+        prisma.$transaction(async (tx) => {
+          await lockProject(tx, workspaceId, current.projectId);
+          const row = await load(tx, workspaceId, taskId);
+          const position = await positionFor(tx, row.projectId, input.status, taskId, input);
+          const statusChanged = input.status !== row.status;
 
-        const updated = await tx.task.update({
-          where: { id: taskId },
-          data: {
-            status: input.status,
-            position,
-            completedAt: completedAtFor(row.status, input.status, row.completedAt),
-          },
-          include: taskInclude,
-        });
-        // Reordering within a column is not worth a feed entry; changing status is.
-        if (statusChanged) {
-          await tx.activity.create({
+          const updated = await tx.task.update({
+            where: { id: taskId },
             data: {
-              workspaceId,
-              projectId: row.projectId,
-              taskId,
-              actorId: userId,
-              type: 'TASK_MOVED',
-              data: { key: `${row.project.key}-${row.number}`, from: row.status, to: input.status },
+              status: input.status,
+              position,
+              completedAt: completedAtFor(row.status, input.status, row.completedAt),
             },
+            include: taskInclude,
           });
-          await notifyStatusChange(tx, membership, row, input.status);
-        }
-        return toDetail(updated);
-      });
+          // Reordering within a column is not worth a feed entry; changing status is.
+          if (statusChanged) {
+            await tx.activity.create({
+              data: {
+                workspaceId,
+                projectId: row.projectId,
+                taskId,
+                actorId: userId,
+                type: 'TASK_MOVED',
+                data: {
+                  key: `${row.project.key}-${row.number}`,
+                  from: row.status,
+                  to: input.status,
+                },
+              },
+            });
+            await notifyStatusChange(tx, outbox, membership, row, input.status);
+          }
+          const detail = toDetail(updated);
+          announce(outbox, membership, detail);
+          return detail;
+        }),
+      );
     },
 
     async remove(membership: WorkspaceMembership, taskId: string): Promise<void> {
@@ -544,20 +594,34 @@ export function createTaskService({ prisma }: { prisma: PrismaClient }) {
       const row = await load(prisma, workspaceId, taskId);
       if (!canDeleteTask(membership.role, row.reporterId === userId)) throw forbidden();
 
-      await prisma.$transaction(async (tx) => {
-        await lockProject(tx, workspaceId, row.projectId);
-        // Recorded without taskId: the task is gone, the feed entry stays.
-        await tx.activity.create({
-          data: {
+      await committed((outbox) =>
+        prisma.$transaction(async (tx) => {
+          await lockProject(tx, workspaceId, row.projectId);
+          const files = await tx.attachment.findMany({
+            where: { taskId },
+            select: { storageKey: true },
+          });
+          // Recorded without taskId: the task is gone, the feed entry stays.
+          await tx.activity.create({
+            data: {
+              workspaceId,
+              projectId: row.projectId,
+              actorId: userId,
+              type: 'TASK_DELETED',
+              data: { key: `${row.project.key}-${row.number}`, title: row.title },
+            },
+          });
+          await tx.task.delete({ where: { id: taskId } });
+          // Attachment rows cascade with the task; their bytes go after commit.
+          for (const file of files) outbox.then(() => storage.delete(file.storageKey));
+          outbox.toWorkspace(workspaceId, 'task.deleted', {
             workspaceId,
-            projectId: row.projectId,
             actorId: userId,
-            type: 'TASK_DELETED',
-            data: { key: `${row.project.key}-${row.number}`, title: row.title },
-          },
-        });
-        await tx.task.delete({ where: { id: taskId } });
-      });
+            taskId,
+            projectId: row.projectId,
+          });
+        }),
+      );
     },
   };
 }

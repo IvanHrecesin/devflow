@@ -6,6 +6,8 @@ import type { Mailer } from '../../lib/mailer.js';
 import { pageArgs, toPage, type PaginationQuery } from '../../lib/pagination.js';
 import type { Prisma, PrismaClient } from '../../lib/prisma.js';
 import { generateOpaqueToken, hashToken } from '../../lib/tokens.js';
+import type { RealtimeHub } from '../../realtime/hub.js';
+import { afterCommit } from '../../realtime/outbox.js';
 import { canGrantRole } from '../workspaces/permissions.js';
 import type { WorkspaceMembership } from '../workspaces/workspace-access.js';
 
@@ -41,11 +43,12 @@ interface Deps {
   env: Env;
   mailer: Mailer;
   logger: Logger;
+  realtime: RealtimeHub;
 }
 
 export type InvitationService = ReturnType<typeof createInvitationService>;
 
-export function createInvitationService({ prisma, env, mailer, logger }: Deps) {
+export function createInvitationService({ prisma, env, mailer, logger, realtime }: Deps) {
   return {
     /**
      * Invites an email address. Re-inviting the same address replaces the
@@ -154,76 +157,82 @@ export function createInvitationService({ prisma, env, mailer, logger }: Deps) {
      */
     async accept(userId: string, token: string): Promise<WorkspaceSummary> {
       const now = new Date();
-      return prisma.$transaction(async (tx) => {
-        const invitation = await tx.invitation.findFirst({
-          where: { tokenHash: hashToken(token), ...pending(now) },
-          include: { workspace: { select: { id: true, name: true, slug: true, createdAt: true } } },
-        });
-        if (!invitation) throw invalidInvitation();
-
-        const user = await tx.user.findUniqueOrThrow({
-          where: { id: userId },
-          select: { email: true, name: true },
-        });
-        if (user.email !== invitation.email) {
-          throw forbidden('This invitation was sent to a different email address.');
-        }
-
-        // Conditional claim: a concurrent accept or revoke wins at most once.
-        const claimed = await tx.invitation.updateMany({
-          where: { id: invitation.id, ...pending(now) },
-          data: { acceptedAt: now },
-        });
-        if (claimed.count !== 1) throw invalidInvitation();
-
-        const { workspace } = invitation;
-        const existing = await tx.workspaceMember.findUnique({
-          where: { workspaceId_userId: { workspaceId: workspace.id, userId } },
-          select: { role: true },
-        });
-        // Already a member (e.g. joined via another invite): keep the current role.
-        if (existing) {
-          return {
-            ...workspace,
-            role: existing.role,
-            createdAt: workspace.createdAt.toISOString(),
-          };
-        }
-
-        await tx.workspaceMember.create({
-          data: { workspaceId: workspace.id, userId, role: invitation.role },
-        });
-        await tx.activity.create({
-          data: {
-            workspaceId: workspace.id,
-            actorId: userId,
-            type: 'MEMBER_JOINED',
-            data: { userId, name: user.name, role: invitation.role },
-          },
-        });
-        const inviterStillMember = await tx.workspaceMember.findUnique({
-          where: {
-            workspaceId_userId: { workspaceId: workspace.id, userId: invitation.invitedById },
-          },
-          select: { id: true },
-        });
-        if (inviterStillMember) {
-          await tx.notification.create({
-            data: {
-              userId: invitation.invitedById,
-              workspaceId: workspace.id,
-              type: 'INVITATION_ACCEPTED',
-              actorId: userId,
-              data: { name: user.name, email: user.email },
+      const onError = (err: unknown) => logger.error({ err }, 'Post-commit step failed');
+      return afterCommit(realtime, onError, (outbox) =>
+        prisma.$transaction(async (tx) => {
+          const invitation = await tx.invitation.findFirst({
+            where: { tokenHash: hashToken(token), ...pending(now) },
+            include: {
+              workspace: { select: { id: true, name: true, slug: true, createdAt: true } },
             },
           });
-        }
-        return {
-          ...workspace,
-          role: invitation.role,
-          createdAt: workspace.createdAt.toISOString(),
-        };
-      });
+          if (!invitation) throw invalidInvitation();
+
+          const user = await tx.user.findUniqueOrThrow({
+            where: { id: userId },
+            select: { email: true, name: true },
+          });
+          if (user.email !== invitation.email) {
+            throw forbidden('This invitation was sent to a different email address.');
+          }
+
+          // Conditional claim: a concurrent accept or revoke wins at most once.
+          const claimed = await tx.invitation.updateMany({
+            where: { id: invitation.id, ...pending(now) },
+            data: { acceptedAt: now },
+          });
+          if (claimed.count !== 1) throw invalidInvitation();
+
+          const { workspace } = invitation;
+          const existing = await tx.workspaceMember.findUnique({
+            where: { workspaceId_userId: { workspaceId: workspace.id, userId } },
+            select: { role: true },
+          });
+          // Already a member (e.g. joined via another invite): keep the current role.
+          if (existing) {
+            return {
+              ...workspace,
+              role: existing.role,
+              createdAt: workspace.createdAt.toISOString(),
+            };
+          }
+
+          await tx.workspaceMember.create({
+            data: { workspaceId: workspace.id, userId, role: invitation.role },
+          });
+          await tx.activity.create({
+            data: {
+              workspaceId: workspace.id,
+              actorId: userId,
+              type: 'MEMBER_JOINED',
+              data: { userId, name: user.name, role: invitation.role },
+            },
+          });
+          const inviterStillMember = await tx.workspaceMember.findUnique({
+            where: {
+              workspaceId_userId: { workspaceId: workspace.id, userId: invitation.invitedById },
+            },
+            select: { id: true },
+          });
+          if (inviterStillMember) {
+            const note = await tx.notification.create({
+              data: {
+                userId: invitation.invitedById,
+                workspaceId: workspace.id,
+                type: 'INVITATION_ACCEPTED',
+                actorId: userId,
+                data: { name: user.name, email: user.email },
+              },
+            });
+            outbox.notifications([note]);
+          }
+          return {
+            ...workspace,
+            role: invitation.role,
+            createdAt: workspace.createdAt.toISOString(),
+          };
+        }),
+      );
     },
   };
 }

@@ -9,6 +9,7 @@ import { formatNullableDate, parseDateOnly, todayUtc } from '../../lib/dates.js'
 import { badRequest, conflict, forbidden, notFound, ValidationError } from '../../lib/errors.js';
 import { pageArgs, toPage, type PaginationQuery } from '../../lib/pagination.js';
 import { Prisma, type PrismaClient } from '../../lib/prisma.js';
+import type { RealtimeHub } from '../../realtime/hub.js';
 import { toUserRef, userRefSelect, type Tx } from '../../lib/selects.js';
 import { diffFields } from '../activity/activity.service.js';
 import { canEditProject } from '../workspaces/permissions.js';
@@ -107,9 +108,7 @@ export interface UpdateProjectData {
   targetDate?: string | null | undefined;
 }
 
-export type ProjectService = ReturnType<typeof createProjectService>;
-
-export function createProjectService({ prisma }: { prisma: PrismaClient }) {
+function createProjectCore({ prisma }: { prisma: PrismaClient }) {
   async function loadRow(
     membership: WorkspaceMembership,
     projectId: string,
@@ -333,6 +332,49 @@ export function createProjectService({ prisma }: { prisma: PrismaClient }) {
       if (userId !== membership.userId) assertCanEdit(membership, row);
       const { count } = await prisma.projectMember.deleteMany({ where: { projectId, userId } });
       if (count === 0) throw notFound('Project member');
+    },
+  };
+}
+
+export type ProjectService = ReturnType<typeof createProjectService>;
+
+/**
+ * Project operations plus a `project.changed` event after every successful
+ * write, so open boards and project lists refresh. The payload carries only
+ * the id: project items contain per-viewer fields such as `isMember`.
+ */
+export function createProjectService(deps: { prisma: PrismaClient; realtime: RealtimeHub }) {
+  const core = createProjectCore(deps);
+  const changed = (membership: WorkspaceMembership, projectId: string) =>
+    deps.realtime.toWorkspace(membership.workspaceId, 'project.changed', {
+      workspaceId: membership.workspaceId,
+      actorId: membership.userId,
+      projectId,
+    });
+  return {
+    ...core,
+    async create(...args: Parameters<typeof core.create>) {
+      const project = await core.create(...args);
+      changed(args[0], project.id);
+      return project;
+    },
+    async update(...args: Parameters<typeof core.update>) {
+      const project = await core.update(...args);
+      changed(args[0], project.id);
+      return project;
+    },
+    async setArchived(...args: Parameters<typeof core.setArchived>) {
+      const project = await core.setArchived(...args);
+      changed(args[0], project.id);
+      return project;
+    },
+    async addMember(...args: Parameters<typeof core.addMember>) {
+      await core.addMember(...args);
+      changed(args[0], args[1]);
+    },
+    async removeMember(...args: Parameters<typeof core.removeMember>) {
+      await core.removeMember(...args);
+      changed(args[0], args[1]);
     },
   };
 }

@@ -2,7 +2,10 @@ import { randomBytes } from 'node:crypto';
 import type { Role, WorkspaceDetail, WorkspaceMemberItem, WorkspaceSummary } from '@devflow/shared';
 import { AppError, conflict, forbidden, notFound } from '../../lib/errors.js';
 import { pageArgs, toPage, type PaginationQuery } from '../../lib/pagination.js';
+import type { Logger } from '../../lib/logger.js';
 import { Prisma, type PrismaClient } from '../../lib/prisma.js';
+import type { RealtimeHub } from '../../realtime/hub.js';
+import type { FileStorage } from '../../storage/file-storage.js';
 import { canGrantRole, canManageMember, hasRoleAtLeast } from './permissions.js';
 import type { WorkspaceMembership } from './workspace-access.js';
 
@@ -84,7 +87,19 @@ const countOwners = (tx: Tx, workspaceId: string) =>
 
 export type WorkspaceService = ReturnType<typeof createWorkspaceService>;
 
-export function createWorkspaceService({ prisma }: { prisma: PrismaClient }) {
+interface WorkspaceServiceDeps {
+  prisma: PrismaClient;
+  realtime: RealtimeHub;
+  storage: FileStorage;
+  logger: Logger;
+}
+
+export function createWorkspaceService({
+  prisma,
+  realtime,
+  storage,
+  logger,
+}: WorkspaceServiceDeps) {
   async function toDetail(workspace: SelectedWorkspace, role: Role): Promise<WorkspaceDetail> {
     const memberCount = await prisma.workspaceMember.count({
       where: { workspaceId: workspace.id },
@@ -157,7 +172,13 @@ export function createWorkspaceService({ prisma }: { prisma: PrismaClient }) {
 
     /** Deletes the workspace and everything in it (cascades). */
     async remove(membership: WorkspaceMembership): Promise<void> {
-      await prisma.workspace.delete({ where: { id: membership.workspaceId } });
+      const { workspaceId } = membership;
+      await prisma.workspace.delete({ where: { id: workspaceId } });
+      realtime.closeWorkspace(workspaceId);
+      // Attachment rows went with the cascade; remove their bytes too.
+      await storage.deletePrefix(workspaceId).catch((err: unknown) => {
+        logger.error({ err, workspaceId }, 'Failed to delete workspace files');
+      });
     },
 
     async listMembers(workspaceId: string, page: PaginationQuery) {
@@ -257,6 +278,7 @@ export function createWorkspaceService({ prisma }: { prisma: PrismaClient }) {
           },
         });
       });
+      realtime.revokeWorkspaceAccess(targetUserId, workspaceId);
     },
   };
 }

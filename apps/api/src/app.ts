@@ -7,6 +7,8 @@ import type { Env } from './config/env.js';
 import type { Logger } from './lib/logger.js';
 import type { Mailer } from './lib/mailer.js';
 import type { PrismaClient } from './lib/prisma.js';
+import type { RealtimeHub } from './realtime/hub.js';
+import type { FileStorage } from './storage/file-storage.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { requireJsonBody } from './middleware/require-json.js';
 import { apiRouter } from './routes.js';
@@ -16,10 +18,15 @@ export interface AppDeps {
   prisma: PrismaClient;
   logger: Logger;
   mailer: Mailer;
+  storage: FileStorage;
+  realtime: RealtimeHub;
 }
 
 const JSON_BODY_LIMIT = '100kb';
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+
+/** The only route that accepts a non-JSON (multipart) body. Bearer-authenticated, so not CSRF-able. */
+const UPLOAD_ROUTE = /^\/api\/workspaces\/[^/]+\/tasks\/[^/]+\/attachments\/?$/;
 
 /**
  * Builds the Express app without binding a port, so tests can drive it with
@@ -72,7 +79,13 @@ export function createApp(deps: AppDeps): Express {
     next();
   });
 
-  app.use(requireJsonBody);
+  app.use((req, res, next) => {
+    if (req.method === 'POST' && UPLOAD_ROUTE.test(req.path)) {
+      next();
+      return;
+    }
+    requireJsonBody(req, res, next);
+  });
   app.use(express.json({ limit: JSON_BODY_LIMIT }));
 
   app.use('/api', apiRouter(deps));

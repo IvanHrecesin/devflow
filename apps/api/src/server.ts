@@ -2,7 +2,11 @@ import { createApp } from './app.js';
 import { EnvValidationError, getEnv, type Env } from './config/env.js';
 import { createLogger } from './lib/logger.js';
 import { createSmtpMailer } from './lib/mailer.js';
+import { resolve } from 'node:path';
 import { createPrismaClient } from './lib/prisma.js';
+import { createRealtimeHub } from './realtime/hub.js';
+import { createSocketServer } from './realtime/socket-server.js';
+import { LocalFileStorage } from './storage/file-storage.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
@@ -22,11 +26,17 @@ const env = loadEnvOrExit();
 const logger = createLogger(env);
 const prisma = createPrismaClient(env.DATABASE_URL);
 const mailer = createSmtpMailer(env);
-const app = createApp({ env, prisma, logger, mailer });
+// Relative paths resolve against the API's working directory (apps/api).
+const storage = new LocalFileStorage(resolve(env.STORAGE_LOCAL_DIR));
+const realtime = createRealtimeHub();
+const deps = { env, prisma, logger, mailer, storage, realtime };
+const app = createApp(deps);
 
 const server = app.listen(env.API_PORT, () => {
   logger.info({ port: env.API_PORT, env: env.NODE_ENV }, 'DevFlow API listening');
 });
+
+const io = createSocketServer(server, deps);
 
 server.on('error', (err) => {
   logger.fatal({ err }, 'HTTP server failed to start');
@@ -47,7 +57,8 @@ function shutdown(signal: NodeJS.Signals): void {
   }, SHUTDOWN_TIMEOUT_MS);
   forceExit.unref();
 
-  server.close((closeError) => {
+  // Closing Socket.IO also closes the HTTP server.
+  void io.close((closeError) => {
     mailer.close();
     prisma
       .$disconnect()

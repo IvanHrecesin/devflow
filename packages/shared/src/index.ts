@@ -1,6 +1,7 @@
 export * from './activity.js';
 export * from './api.js';
 export * from './auth.js';
+export * from './collaboration.js';
 export * from './common.js';
 export * from './enums.js';
 export * from './labels.js';

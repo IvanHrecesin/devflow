@@ -10,6 +10,10 @@ export interface AccessTokenClaims {
   sessionFamilyId: string;
 }
 
+export interface VerifiedAccessToken extends AccessTokenClaims {
+  expiresAt: Date;
+}
+
 export interface AccessTokenConfig {
   secret: string;
   ttlSeconds: number;
@@ -40,7 +44,7 @@ export async function signAccessToken(
 export async function verifyAccessToken(
   token: string,
   secret: string,
-): Promise<AccessTokenClaims | null> {
+): Promise<VerifiedAccessToken | null> {
   try {
     const { payload } = await jwtVerify(token, encoder.encode(secret), {
       algorithms: [ALGORITHM],
@@ -49,8 +53,18 @@ export async function verifyAccessToken(
       requiredClaims: ['sub', 'exp', 'sid'],
       clockTolerance: 5,
     });
-    if (typeof payload.sub !== 'string' || typeof payload.sid !== 'string') return null;
-    return { userId: payload.sub, sessionFamilyId: payload.sid };
+    if (
+      typeof payload.sub !== 'string' ||
+      typeof payload.sid !== 'string' ||
+      typeof payload.exp !== 'number'
+    ) {
+      return null;
+    }
+    return {
+      userId: payload.sub,
+      sessionFamilyId: payload.sid,
+      expiresAt: new Date(payload.exp * 1000),
+    };
   } catch {
     return null;
   }

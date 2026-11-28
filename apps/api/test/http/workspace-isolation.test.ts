@@ -185,3 +185,52 @@ describe("Acme content referenced from Leo's own workspace", () => {
     expect((byKey.body as Paginated<TaskItem>).items).toEqual([]);
   });
 });
+
+describe('comments and attachments of Acme', () => {
+  let commentId: string;
+  let attachmentId: string;
+
+  beforeAll(async () => {
+    const comment = await as(app, ava)
+      .post(`/api/workspaces/${acme}/tasks/${acmeTask}/comments`)
+      .send({ body: 'Internal note' })
+      .expect(201);
+    commentId = (comment.body as { comment: { id: string } }).comment.id;
+    const file = await as(app, ava)
+      .post(`/api/workspaces/${acme}/tasks/${acmeTask}/attachments`)
+      .attach('file', Buffer.from('secret plans'), 'plans.txt');
+    attachmentId = (file.body as { attachment: { id: string } }).attachment.id;
+  });
+
+  it('are unreachable through the Acme URLs', async () => {
+    const api = as(app, leo);
+    const base = `/api/workspaces/${acme}`;
+    const results = [
+      await api.get(`${base}/tasks/${acmeTask}/comments`),
+      await api.post(`${base}/tasks/${acmeTask}/comments`).send({ body: 'x' }),
+      await api.patch(`${base}/tasks/${acmeTask}/comments/${commentId}`).send({ body: 'x' }),
+      await api.delete(`${base}/tasks/${acmeTask}/comments/${commentId}`),
+      await api.get(`${base}/tasks/${acmeTask}/attachments`),
+      await api
+        .post(`${base}/tasks/${acmeTask}/attachments`)
+        .attach('file', Buffer.from('x'), 'x.txt'),
+      await api.get(`${base}/attachments/${attachmentId}/content`),
+      await api.delete(`${base}/attachments/${attachmentId}`),
+    ];
+    expect(results.map((r) => r.status)).toEqual([404, 404, 404, 404, 404, 404, 404, 404]);
+  });
+
+  it("are unreachable through Leo's own workspace URLs", async () => {
+    const api = as(app, leo);
+    const base = `/api/workspaces/${northwind}`;
+    const results = [
+      await api.get(`${base}/tasks/${acmeTask}/comments`),
+      await api.get(`${base}/tasks/${acmeTask}/attachments`),
+      await api.get(`${base}/attachments/${attachmentId}/content`),
+      await api.delete(`${base}/attachments/${attachmentId}`),
+    ];
+    expect(results.map((r) => r.status)).toEqual([404, 404, 404, 404]);
+    expect(await prisma.comment.count({ where: { id: commentId } })).toBe(1);
+    expect(await prisma.attachment.count({ where: { id: attachmentId } })).toBe(1);
+  });
+});

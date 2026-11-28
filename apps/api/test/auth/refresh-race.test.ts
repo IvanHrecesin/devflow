@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { createLogger } from '../../src/lib/logger.js';
 import type { PrismaClient } from '../../src/lib/prisma.js';
 import { createAuthService } from '../../src/modules/auth/auth.service.js';
+import { createRealtimeHub } from '../../src/realtime/hub.js';
 import { createTestEnv } from '../helpers/app.js';
 import { disconnectTestPrisma, getTestPrisma, resetDatabase } from '../helpers/db.js';
 import { MemoryMailer } from '../helpers/mailer.js';
@@ -15,6 +16,7 @@ function serviceWith(client: PrismaClient) {
     env,
     mailer: new MemoryMailer(),
     logger: createLogger(env),
+    realtime: createRealtimeHub(),
   });
 }
 

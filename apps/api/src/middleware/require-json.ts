@@ -9,7 +9,8 @@ const METHODS_WITH_BODY = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
  * Besides giving clear errors, this closes a CSRF vector: a cross-site HTML
  * form can only send urlencoded, multipart or text/plain bodies without a
  * CORS preflight, and those are refused here before reaching any route.
- * Routes that accept uploads must be mounted before this middleware.
+ * The attachment upload route is exempted in app.ts; it is authenticated by
+ * a bearer token, which a cross-site form cannot attach.
  */
 export const requireJsonBody: RequestHandler = (req, _res, next) => {
   const hasBody =

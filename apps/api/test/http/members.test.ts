@@ -8,7 +8,7 @@ import type {
 import type { Express } from 'express';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { createWorkspaceService } from '../../src/modules/workspaces/workspaces.service.js';
-import { createTestApp } from '../helpers/app.js';
+import { createTestApp, createTestDeps } from '../helpers/app.js';
 import { disconnectTestPrisma, getTestPrisma, resetDatabase } from '../helpers/db.js';
 import {
   addMember,
@@ -198,7 +198,7 @@ describe('DELETE /members/:userId', () => {
 describe('concurrent membership changes', () => {
   it('are serialised on the workspace row, so "keep one owner" sees committed data', async () => {
     await setRole(owner, admin, 'OWNER').expect(200);
-    const service = createWorkspaceService({ prisma });
+    const service = createWorkspaceService(createTestDeps());
     let finished = false;
     let pending!: Promise<unknown>;
 

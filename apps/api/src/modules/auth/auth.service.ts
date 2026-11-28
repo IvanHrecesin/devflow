@@ -6,6 +6,7 @@ import type { Logger } from '../../lib/logger.js';
 import type { Mailer } from '../../lib/mailer.js';
 import { hashPassword, passwordNeedsRehash, verifyPassword } from '../../lib/password.js';
 import { Prisma, type PrismaClient } from '../../lib/prisma.js';
+import type { RealtimeHub } from '../../realtime/hub.js';
 import { generateOpaqueToken, hashToken } from '../../lib/tokens.js';
 import { signAccessToken, verifyAccessToken } from './access-token.js';
 
@@ -36,6 +37,8 @@ export interface IssuedSession {
 export interface AuthContext {
   userId: string;
   sessionFamilyId: string;
+  /** When the presented access token stops being valid. */
+  expiresAt: Date;
 }
 
 interface AuthServiceDeps {
@@ -43,6 +46,7 @@ interface AuthServiceDeps {
   env: Env;
   mailer: Mailer;
   logger: Logger;
+  realtime: RealtimeHub;
 }
 
 const userSelect = {
@@ -65,7 +69,7 @@ const invalidResetToken = () => badRequest('This reset link is invalid or has ex
 
 export type AuthService = ReturnType<typeof createAuthService>;
 
-export function createAuthService({ prisma, env, mailer, logger }: AuthServiceDeps) {
+export function createAuthService({ prisma, env, mailer, logger, realtime }: AuthServiceDeps) {
   const accessConfig = { secret: env.JWT_ACCESS_SECRET, ttlSeconds: env.ACCESS_TOKEN_TTL_SECONDS };
 
   // Verified against when the email is unknown, so both paths cost the same.
@@ -130,6 +134,7 @@ export function createAuthService({ prisma, env, mailer, logger }: AuthServiceDe
       where: { familyId, revokedAt: null },
       data: { revokedAt: now },
     });
+    realtime.disconnectSession(familyId);
   }
 
   return {
@@ -350,6 +355,7 @@ export function createAuthService({ prisma, env, mailer, logger }: AuthServiceDe
           data: { revokedAt: now },
         });
       });
+      realtime.disconnectUser(record.userId);
     },
   };
 }
