@@ -39,7 +39,7 @@ export function toMemberItem(row: MemberRow): WorkspaceMemberItem {
 export function slugify(name: string): string {
   const slug = name
     .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/\p{M}/gu, '') // combining accents left over by NFKD
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')

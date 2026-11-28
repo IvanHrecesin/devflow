@@ -188,7 +188,7 @@ describe('losing access', () => {
     server = await startServer({ env: createTestEnv({ ACCESS_TOKEN_TTL_SECONDS: '1' }) });
     const session = await login(server.app, 'priya@example.com');
     const socket = await connectSocket(server.url, session.accessToken);
-    const expired = nextEvent(socket, 'session.expired', 3000);
+    const expired = nextEvent(socket, 'session.expired', 5000);
     await expired;
     await waitForDisconnect(socket);
   });

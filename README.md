@@ -2,7 +2,7 @@
 
 A project management SaaS for teams: workspaces, projects, Kanban boards, comments, notifications and dashboards.
 
-> **Status: early development.** Milestones 1–8 (the complete API: scaffold, database, authentication, workspaces, projects and tasks, collaboration, real-time, dashboard) are done. The web app is not built yet. The sections below describe only what works today and are updated as each milestone lands.
+> **Status: early development.** The API is complete (milestones 1–8). The web app has sign-in, the app shell, workspaces and members (milestone 9); projects, the Kanban board, comments and the dashboard UI come next. The sections below describe only what works today and are updated as each milestone lands.
 
 ## Tech stack
 
@@ -29,6 +29,13 @@ apps/
       modules/    one folder per feature (routes → service → Prisma)
     test/     integration tests (Supertest + devflow_test database)
   web/        React single-page app
+    src/
+      app/        routes, providers, query client
+      features/   one folder per feature (auth, workspaces…): API hooks, pages, parts
+      layouts/    app shell: sidebar, workspace switcher, user menu
+      components/ shared UI (buttons, fields, dialog, menu…)
+      lib/        API client and session, form hook, storage, query keys
+      theme/      light / dark / system theme
 packages/
   shared/     Enums, Zod schemas and API types used by both apps
 docker/       Container init scripts
@@ -69,7 +76,7 @@ The seed creates two workspaces. Every demo account uses the password **`devflow
 
 Northwind Labs is invisible to everyone except Leo, which makes it handy for checking workspace isolation. Due dates are relative to the day you seed, so there is always overdue and upcoming work. Re-running the seed replaces the demo data and leaves everything else alone.
 
-Open http://localhost:5173. The page shows whether the web app can reach the API through the Vite dev proxy.
+Open http://localhost:5173 and sign in as `ava@devflow.dev` / `devflow-demo` (or register a new account).
 
 Mailpit (captured emails) is at http://localhost:8025.
 
@@ -314,6 +321,31 @@ socket.on('task.updated', ({ task, actorId }) => {
 - **Ordering with the database:** events are queued during the transaction and sent only after it commits, so clients never see a change that was rolled back. Each event carries `actorId`, so a client can ignore echoes of its own changes.
 - **Scaling out:** with more than one API instance, add the Socket.IO Redis adapter in `socket-server.ts` so events reach sockets connected to other instances.
 
+## Web app
+
+React 19 with React Router, TanStack Query for server state, and Tailwind CSS v4. Request schemas, response types and role rules come from `@devflow/shared`, so forms validate exactly like the API and the UI hides exactly the controls the API would refuse. The server still enforces everything.
+
+- **Sessions:**
+  - **Tokens:** the access token is kept in memory only, never in `localStorage`. On load the app calls `POST /api/auth/refresh`, so the httpOnly refresh cookie restores the session across reloads.
+  - **Refreshing:** the token is refreshed a minute before it expires, and once on any `401` before the request is retried. Concurrent refreshes share one request.
+  - **Other tabs:** sign-in and sign-out are mirrored to other tabs via `BroadcastChannel`.
+  - **Signing out** clears every cached query, so the next person on the browser sees nothing of the last one's data.
+- **Pages so far:**
+  - sign in, register, forgot / reset password
+  - accept an invitation (works signed out: it asks you to sign in or register with the invited email, then brings you back)
+  - create a workspace
+  - members: invite, change roles, remove, leave
+  - workspace settings: rename, change the URL, leave, delete
+- **Routing:** `/w/:slug/…` is scoped to one workspace, and `/` opens the last workspace you used. Signed-out visitors are sent to sign in and returned afterwards; only same-site `next` paths are accepted.
+- **Accessibility and layout:**
+  - Every field has a label, with errors linked to it via `aria-describedby`.
+  - Dialogs use the native `<dialog>` element, so focus is trapped and Escape closes them.
+  - Menus work with the keyboard: arrow keys, Home, End and Escape.
+  - The sidebar collapses into a drawer on small screens.
+  - Reduced-motion preferences are respected.
+- **Theme:** light, dark or system, chosen in the account menu and applied before first paint.
+- **Tests:** Vitest with Testing Library in jsdom (`pnpm --filter @devflow/web test`). They cover the API client's refresh logic and the main flows through the real routes, with `fetch` mocked. Browser end-to-end tests with Playwright come in milestone 12.
+
 ## Environment
 
 All variables are documented in [.env.example](.env.example). The API validates them with Zod on startup and exits with a list of invalid variable names (never their values). A placeholder `JWT_ACCESS_SECRET` is rejected when `NODE_ENV=production`.
@@ -328,7 +360,7 @@ All variables are documented in [.env.example](.env.example). The API validates 
 6. ~~Projects, tasks, labels, ordering, search/filters~~
 7. ~~Comments, notifications, real-time, attachments~~
 8. ~~Dashboard endpoints~~
-9. Web app shell and auth
+9. ~~Web app shell and auth~~
 10. Projects and Kanban board
 11. Comments, notifications, search, dashboard UI
 12. End-to-end tests, Dockerfiles, full `docker compose up`

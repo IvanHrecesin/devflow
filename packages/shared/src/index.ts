@@ -6,6 +6,7 @@ export * from './common.js';
 export * from './dashboard.js';
 export * from './enums.js';
 export * from './labels.js';
+export * from './permissions.js';
 export * from './projects.js';
 export * from './tasks.js';
 export * from './workspaces.js';

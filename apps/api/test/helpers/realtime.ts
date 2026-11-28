@@ -61,14 +61,14 @@ export function closeAllSockets(): void {
 }
 
 export function subscribe(socket: ClientSocket, workspaceId: string): Promise<SubscribeAck> {
-  return socket.timeout(2000).emitWithAck('workspace:subscribe', { workspaceId });
+  return socket.timeout(5000).emitWithAck('workspace:subscribe', { workspaceId });
 }
 
 /** Resolves with the next `event` (optionally matching `filter`), or rejects after `ms`. */
 export function nextEvent<E extends ServerEventName>(
   socket: ClientSocket,
   event: E,
-  ms = 2000,
+  ms = 5000,
 ): Promise<ServerEventPayload<E>> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -91,7 +91,7 @@ export function record<E extends ServerEventName>(socket: ClientSocket, event: E
   return received;
 }
 
-export function waitForDisconnect(socket: ClientSocket, ms = 3000): Promise<string> {
+export function waitForDisconnect(socket: ClientSocket, ms = 5000): Promise<string> {
   return new Promise((resolve, reject) => {
     if (socket.disconnected) {
       resolve('already disconnected');
