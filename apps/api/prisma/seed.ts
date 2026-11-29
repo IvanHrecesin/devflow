@@ -331,6 +331,11 @@ async function main(): Promise<void> {
   }
   const prisma = createPrismaClient(env.DATABASE_URL);
   try {
+    // Docker Compose seeds on every start; this keeps people's own changes.
+    if (process.env.SEED_ONLY_IF_EMPTY === 'true' && (await prisma.user.count()) > 0) {
+      console.info('Database already has users; skipping the demo seed.');
+      return;
+    }
     const summary = await seedDemoData(prisma);
     console.info('Seeded demo data:', summary);
     console.info(`Sign in as ava@devflow.dev with password "${DEMO_PASSWORD}".`);

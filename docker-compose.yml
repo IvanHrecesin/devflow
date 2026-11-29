@@ -1,7 +1,23 @@
-# Local development services.
-# The api and web containers are added once their Dockerfiles exist (milestone 12);
-# until then run them on the host with `pnpm dev`.
+# DevFlow on Docker Compose.
+#
+#   docker compose up --build        the whole app on http://localhost:8080
+#   pnpm services:up                 only Postgres + Mailpit, for `pnpm dev`
+#
+# Ports bind to 127.0.0.1 only. Values come from the root .env (see .env.example).
 name: devflow
+
+x-api-env: &api-env
+  DATABASE_URL: postgresql://${POSTGRES_USER:-devflow}:${POSTGRES_PASSWORD:-devflow}@db:5432/${POSTGRES_DB:-devflow}?schema=public
+  WEB_ORIGIN: http://localhost:${WEB_PORT:-8080}
+  JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set JWT_ACCESS_SECRET in .env (see README)}
+  ACCESS_TOKEN_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-900}
+  REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
+  SMTP_HOST: mailpit
+  SMTP_PORT: 1025
+  MAIL_FROM: ${MAIL_FROM:-DevFlow <no-reply@devflow.local>}
+  STORAGE_DRIVER: local
+  STORAGE_LOCAL_DIR: /data/storage
+  LOG_LEVEL: ${LOG_LEVEL:-info}
 
 services:
   db:
@@ -15,7 +31,7 @@ services:
       - '127.0.0.1:${POSTGRES_PORT:-5433}:5432'
     volumes:
       - db-data:/var/lib/postgresql
-      # Creates the separate devflow_test database used by integration tests.
+      # Creates the devflow_test and devflow_e2e databases on first start.
       - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
@@ -31,5 +47,69 @@ services:
       - '127.0.0.1:${SMTP_PORT:-1025}:1025'
       - '127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025'
 
+  # One-off: applies migrations, then loads the demo data if the database is empty.
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: build
+    environment:
+      <<: *api-env
+      NODE_ENV: development
+      SEED_ONLY_IF_EMPTY: 'true'
+    command:
+      - sh
+      - -c
+      - >-
+        pnpm --filter @devflow/api exec prisma migrate deploy &&
+        if [ "$${SEED_DEMO:-true}" = "true" ]; then
+        pnpm --filter @devflow/api exec tsx --conditions=development prisma/seed.ts; fi
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: runtime
+    restart: unless-stopped
+    init: true
+    environment:
+      <<: *api-env
+      NODE_ENV: production
+      API_PORT: 4000
+      # nginx (the web service) is the one proxy in front.
+      TRUST_PROXY_HOPS: 1
+    volumes:
+      - uploads:/data/storage
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://localhost:4000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:${WEB_PORT:-8080}:80'
+    depends_on:
+      api:
+        condition: service_healthy
+
 volumes:
   db-data:
+  uploads:

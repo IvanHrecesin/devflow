@@ -2,17 +2,33 @@
 
 A project management SaaS for teams: workspaces, projects, Kanban boards, comments, notifications and dashboards.
 
-> **Status: early development.** Every feature is built, in the API and the web app (milestones 1–11). Milestone 12 adds browser end-to-end tests, Dockerfiles and a full `docker compose up`. The sections below describe only what works today and are updated as each milestone lands.
+Built with React, Express, PostgreSQL and Prisma: authentication with rotating refresh tokens, role-based workspaces, a real-time Kanban board with keyboard drag and drop, comments, attachments, notifications, search and a dashboard. Tested at three levels: unit, integration and end to end.
+
+## Try it in one command
+
+Needs Docker Desktop (or Docker Engine with Compose v2).
+
+```bash
+cp .env.example .env
+# set JWT_ACCESS_SECRET in .env to a long random value, e.g. the output of:
+node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+docker compose up --build
+```
+
+Open **http://localhost:8080** and sign in as `ava@devflow.dev` / `devflow-demo` (more accounts are listed below). Emails such as invitations and password resets land in Mailpit at http://localhost:8025. Stop with `Ctrl+C`, or `docker compose down` (your data is kept in a volume).
+
+The first start applies the migrations and loads the demo data. Later starts keep whatever you changed. To get the demo back, run `docker compose run --rm -e SEED_ONLY_IF_EMPTY=false migrate`.
 
 ## Tech stack
 
-| Layer    | Choice                                             |
-| -------- | -------------------------------------------------- |
-| Web      | React 19, TypeScript, Vite, Tailwind CSS v4        |
-| API      | Node.js, Express 5, TypeScript, Zod                |
-| Database | PostgreSQL 18, Prisma 7 (pg driver adapter)        |
-| Tooling  | pnpm workspaces, ESLint (typed), Prettier, Vitest  |
-| Local    | Docker Compose: Postgres + Mailpit (email catcher) |
+| Layer    | Choice                                            |
+| -------- | ------------------------------------------------- |
+| Web      | React 19, TypeScript, Vite, Tailwind CSS v4       |
+| API      | Node.js, Express 5, TypeScript, Zod               |
+| Database | PostgreSQL 18, Prisma 7 (pg driver adapter)       |
+| Tooling  | pnpm workspaces, ESLint (typed), Prettier, Vitest |
+| Testing  | Vitest, Supertest, Testing Library, Playwright    |
+| Local    | Docker Compose: Postgres, Mailpit, API, nginx     |
 
 ## Repository layout
 
@@ -37,9 +53,12 @@ apps/
       lib/        API client and session, form hook, storage, query keys
       theme/      light / dark / system theme
 packages/
-  shared/     Enums, Zod schemas and API types used by both apps
+  shared/     Enums, Zod schemas, API types and role rules used by both apps
+e2e/          Playwright end-to-end tests
 docker/       Container init scripts
 ```
+
+Each app has its own `Dockerfile` (`apps/api`, `apps/web`); the web image is nginx serving the built app and proxying `/api` and `/socket.io` to the API on the same origin.
 
 `@devflow/shared` is consumed straight from its TypeScript source during development (via the `development` export condition) and from its compiled `dist/` in production builds.
 
@@ -49,12 +68,12 @@ docker/       Container init scripts
 - pnpm 10+ (`npm install -g pnpm`)
 - Docker Desktop (or Docker Engine with Compose v2)
 
-## Getting started
+## Developing
 
 ```bash
 pnpm install
 cp .env.example .env          # then set JWT_ACCESS_SECRET to a random value
-pnpm services:up              # Postgres + Mailpit, waits until healthy
+pnpm services:up              # only Postgres + Mailpit, waits until healthy
 pnpm db:deploy                # apply migrations
 pnpm db:seed                  # load the demo workspace
 pnpm dev                      # API on :4000, web on :5173
@@ -82,12 +101,13 @@ Mailpit (captured emails) is at http://localhost:8025.
 
 ### Ports
 
-| Service  | Default     | Override                                          |
-| -------- | ----------- | ------------------------------------------------- |
-| Web      | 5173        | `pnpm --filter @devflow/web exec vite --port <n>` |
-| API      | 4000        | `API_PORT` (and `VITE_API_PROXY_TARGET` for web)  |
-| Postgres | 5433        | `POSTGRES_PORT` (update `DATABASE_URL` to match)  |
-| Mailpit  | 1025 / 8025 | `SMTP_PORT` / `MAILPIT_UI_PORT`                   |
+| Service      | Default     | Override                                          |
+| ------------ | ----------- | ------------------------------------------------- |
+| App (Docker) | 8080        | `WEB_PORT`                                        |
+| Web          | 5173        | `pnpm --filter @devflow/web exec vite --port <n>` |
+| API          | 4000        | `API_PORT` (and `VITE_API_PROXY_TARGET` for web)  |
+| Postgres     | 5433        | `POSTGRES_PORT` (update `DATABASE_URL` to match)  |
+| Mailpit      | 1025 / 8025 | `SMTP_PORT` / `MAILPIT_UI_PORT`                   |
 
 Postgres uses 5433 on the host so it does not collide with a locally installed Postgres on 5432. All Docker ports bind to `127.0.0.1` only.
 
@@ -102,8 +122,11 @@ Postgres uses 5433 on the host so it does not collide with a locally installed P
 | `pnpm format`           | Prettier write (`format:check` to verify)                 |
 | `pnpm test`             | Unit + integration tests (needs Postgres)                 |
 | `pnpm test:integration` | Integration tests only (`devflow_test`)                   |
-| `pnpm services:up`      | Start Docker services                                     |
-| `pnpm services:down`    | Stop Docker services (data volume is kept)                |
+| `pnpm test:e2e`         | Playwright end-to-end tests (needs `services:up`)         |
+| `pnpm services:up`      | Start Postgres + Mailpit for development                  |
+| `pnpm services:down`    | Stop them (data volume is kept)                           |
+| `pnpm app:up`           | Build and start the whole app in Docker (port 8080)       |
+| `pnpm app:down`         | Stop and remove the app containers (volumes are kept)     |
 | `pnpm db:migrate`       | Create + apply a migration after editing the schema (dev) |
 | `pnpm db:deploy`        | Apply pending migrations (all environments)               |
 | `pnpm db:seed`          | Load demo data                                            |
@@ -382,6 +405,42 @@ React 19 with React Router, TanStack Query for server state, and Tailwind CSS v4
   - **Flow tests:** the main flows run through the real routes, with `fetch` mocked and a fake socket that lets tests play server events.
   - **End to end:** browser tests with Playwright come in milestone 12.
 
+## Testing
+
+| Level       | Command         | What runs                                                                   |
+| ----------- | --------------- | --------------------------------------------------------------------------- |
+| Unit        | `pnpm test`     | Pure logic in both apps: permissions, ordering keys, parsers, formatting    |
+| Integration | `pnpm test`     | The API over HTTP (Supertest) and Socket.IO against `devflow_test`          |
+| Web         | `pnpm test`     | Pages and flows in jsdom with Testing Library; `fetch` and the socket faked |
+| End to end  | `pnpm test:e2e` | Chromium against the real API, web app, database and Mailpit                |
+
+- **End-to-end tests** start their own API and web servers on ports 4310 and 5310 against a separate `devflow_e2e` database. Each run applies the migrations, clears the previous run's data and loads the demo data. They cover:
+  - registration, sign-in and sessions
+  - the full sign-up → workspace → project → board → comment → dashboard flow
+  - drag and drop with the mouse and with the keyboard
+  - two users seeing each other's changes live
+  - accepting an emailed invitation
+  - cross-workspace isolation, in the UI and directly against the API
+- **Against a running deployment:** `E2E_BASE_URL=http://localhost:8080 pnpm test:e2e` tests the Docker stack. In that mode the tests change the data in that deployment.
+- **Reports:** a failed test leaves a trace and screenshots in `e2e/test-results`, and an HTML report in `e2e/playwright-report`.
+
+## Deploying
+
+The Docker images are production builds. The API runs as an unprivileged user with production dependencies only. Before exposing DevFlow publicly:
+
+- **HTTPS and the web origin:** serve over HTTPS and set `WEB_ORIGIN` to the public `https://` origin. The refresh cookie then gets `Secure` automatically.
+- **Proxies:** set `TRUST_PROXY_HOPS` to the number of proxies in front of the API (nginx counts as one).
+- **Secrets:** use a real secret store for `JWT_ACCESS_SECRET` and the database credentials. Placeholder secrets are refused in production.
+- **Migrations:** run `prisma migrate deploy` as a release step. The `migrate` service in `docker-compose.yml` shows how.
+- **Several API instances:** move rate-limit counters to a shared store (Redis), add the Socket.IO Redis adapter, and put attachments in object storage (see [File storage](#file-storage)).
+- **Email:** set `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD` and `MAIL_FROM` for a real provider.
+
+## Known issues
+
+- **Prisma and pg 9.** Prisma 7's `pg` adapter loads relations in parallel on the one connection of an interactive transaction. `pg` 8 queues these queries and logs a deprecation warning; `pg` 9 will reject them. DevFlow's own code never overlaps queries in a transaction (the dashboard uses a single batched transaction). Keep `pg` on 8.x until the adapter changes.
+- **Days are UTC days.** "Overdue", "due soon" and the throughput chart use UTC calendar days, not each viewer's local time zone.
+- **Bundle size.** The main web bundle is about 180 kB gzipped; the board and search pages load on demand.
+
 ## Environment
 
 All variables are documented in [.env.example](.env.example). The API validates them with Zod on startup and exits with a list of invalid variable names (never their values). A placeholder `JWT_ACCESS_SECRET` is rejected when `NODE_ENV=production`.
@@ -399,4 +458,4 @@ All variables are documented in [.env.example](.env.example). The API validates 
 9. ~~Web app shell and auth~~
 10. ~~Projects and Kanban board~~
 11. ~~Comments, notifications, search, dashboard UI~~
-12. End-to-end tests, Dockerfiles, full `docker compose up`
+12. ~~End-to-end tests, Dockerfiles, full `docker compose up`~~

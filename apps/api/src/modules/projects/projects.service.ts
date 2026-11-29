@@ -35,22 +35,22 @@ export async function taskCounts(
 ): Promise<Map<string, ProjectTaskCounts>> {
   const counts = new Map(projectIds.map((id) => [id, emptyCounts()]));
   if (projectIds.length === 0) return counts;
-  const [byStatus, overdue] = await Promise.all([
-    prisma.task.groupBy({
-      by: ['projectId', 'status'],
-      where: { projectId: { in: projectIds } },
-      _count: { _all: true },
-    }),
-    prisma.task.groupBy({
-      by: ['projectId'],
-      where: {
-        projectId: { in: projectIds },
-        status: { not: 'DONE' },
-        dueDate: { lt: todayUtc() },
-      },
-      _count: { _all: true },
-    }),
-  ]);
+  // Sequential on purpose: this also runs inside interactive transactions,
+  // where queries must not overlap on the one connection.
+  const byStatus = await prisma.task.groupBy({
+    by: ['projectId', 'status'],
+    where: { projectId: { in: projectIds } },
+    _count: { _all: true },
+  });
+  const overdue = await prisma.task.groupBy({
+    by: ['projectId'],
+    where: {
+      projectId: { in: projectIds },
+      status: { not: 'DONE' },
+      dueDate: { lt: todayUtc() },
+    },
+    _count: { _all: true },
+  });
   for (const row of byStatus) {
     const c = counts.get(row.projectId);
     if (!c) continue;
