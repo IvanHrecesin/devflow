@@ -2,7 +2,7 @@
 
 A project management SaaS for teams: workspaces, projects, Kanban boards, comments, notifications and dashboards.
 
-> **Status: early development.** The API is complete (milestones 1–8). The web app has sign-in, the app shell, workspaces and members (milestone 9); projects, the Kanban board, comments and the dashboard UI come next. The sections below describe only what works today and are updated as each milestone lands.
+> **Status: early development.** The API is complete (milestones 1–8). The web app has sign-in, workspaces, members, projects and a real-time Kanban board (milestones 9–10); comments, notifications, search and the dashboard UI come next. The sections below describe only what works today and are updated as each milestone lands.
 
 ## Tech stack
 
@@ -334,8 +334,23 @@ React 19 with React Router, TanStack Query for server state, and Tailwind CSS v4
   - sign in, register, forgot / reset password
   - accept an invitation (works signed out: it asks you to sign in or register with the invited email, then brings you back)
   - create a workspace
+  - projects: a list with progress, create, edit, team, archive
+  - the Kanban board, with a task side panel
   - members: invite, change roles, remove, leave
   - workspace settings: rename, change the URL, leave, delete
+- **Kanban board** (`/w/:slug/projects/:projectId`):
+  - **Mouse:** drag cards between columns and within a column.
+  - **Keyboard:** focus a card and press Space to pick it up. Up and Down reorder it, Left and Right change its column, Space drops it and Escape cancels. Enter opens the task.
+  - **Screen readers:** announcements describe each step.
+  - **Instant moves:** the board updates immediately and the same fractional-index key the server will use is computed in the browser. If the server refuses, for example because the project was archived meanwhile, the board restores its snapshot, shows the reason and refetches.
+  - **Quick add:** each column can add a task by title.
+  - **Filters:** by text or key, assignee and priority.
+  - **Archived projects:** the board is read-only.
+- **Task panel** (`?task=<id>`, so it can be linked): edits the title, status, priority, assignee, due date, estimate, labels (and creates new ones) and the description. Each field saves on change or blur. The reporter and admins can delete the task.
+- **Real-time:** the app keeps one Socket.IO connection per tab and subscribes to the open workspace.
+  - **Updates:** task and project events from other people are patched into the cached board and lists, so changes appear without reloading.
+  - **Reconnecting:** everything is refetched after a reconnect, because events may have been missed. When the server drops the socket (token expiry, sign-out), the client refreshes the session and reconnects.
+  - **Removed from the workspace:** the app leaves it at once.
 - **Routing:** `/w/:slug/…` is scoped to one workspace, and `/` opens the last workspace you used. Signed-out visitors are sent to sign in and returned afterwards; only same-site `next` paths are accepted.
 - **Accessibility and layout:**
   - Every field has a label, with errors linked to it via `aria-describedby`.
@@ -344,7 +359,10 @@ React 19 with React Router, TanStack Query for server state, and Tailwind CSS v4
   - The sidebar collapses into a drawer on small screens.
   - Reduced-motion preferences are respected.
 - **Theme:** light, dark or system, chosen in the account menu and applied before first paint.
-- **Tests:** Vitest with Testing Library in jsdom (`pnpm --filter @devflow/web test`). They cover the API client's refresh logic and the main flows through the real routes, with `fetch` mocked. Browser end-to-end tests with Playwright come in milestone 12.
+- **Tests:** Vitest with Testing Library in jsdom (`pnpm --filter @devflow/web test`).
+  - **Unit tests:** the API client's refresh logic, the board model (grouping, moves, anchors), and optimistic moves with rollback.
+  - **Flow tests:** the main flows run through the real routes, with `fetch` mocked and a fake socket that lets tests play server events.
+  - **End to end:** browser tests with Playwright come in milestone 12.
 
 ## Environment
 
@@ -361,6 +379,6 @@ All variables are documented in [.env.example](.env.example). The API validates 
 7. ~~Comments, notifications, real-time, attachments~~
 8. ~~Dashboard endpoints~~
 9. ~~Web app shell and auth~~
-10. Projects and Kanban board
+10. ~~Projects and Kanban board~~
 11. Comments, notifications, search, dashboard UI
 12. End-to-end tests, Dockerfiles, full `docker compose up`

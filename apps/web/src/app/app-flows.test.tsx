@@ -118,11 +118,11 @@ describe('signed-in users', () => {
           ],
         },
       },
-      'GET /api/workspaces/w2/members': { body: acmeMembers },
+      'GET /api/workspaces/w2/projects': { body: { items: [], nextCursor: null } },
     });
     const { router } = renderApp('/');
-    expect(await screen.findByRole('heading', { name: 'Members' })).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe('/w/northwind/members');
+    expect(await screen.findByRole('heading', { name: 'Projects' })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/w/northwind/projects');
   });
 
   it('without workspaces are asked to create one', async () => {

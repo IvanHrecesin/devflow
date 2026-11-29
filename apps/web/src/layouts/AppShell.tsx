@@ -1,4 +1,4 @@
-import { Menu as MenuIcon, Settings, Users, X } from 'lucide-react';
+import { FolderKanban, Menu as MenuIcon, Settings, Users, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router';
 import { Logo } from '../components/Logo';
@@ -15,8 +15,9 @@ interface NavItem {
 
 function SidebarContent() {
   const workspace = useCurrentWorkspace();
-  // Only pages that exist. Projects, the board and the dashboard join later milestones.
+  // Only pages that exist; the dashboard joins in the next milestone.
   const items: NavItem[] = [
+    { to: 'projects', label: 'Projects', icon: <FolderKanban className="size-4" aria-hidden /> },
     { to: 'members', label: 'Members', icon: <Users className="size-4" aria-hidden /> },
     { to: 'settings', label: 'Settings', icon: <Settings className="size-4" aria-hidden /> },
   ];

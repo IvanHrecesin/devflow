@@ -1,4 +1,5 @@
 import { Navigate, Outlet, type RouteObject } from 'react-router';
+import { ProjectsPage } from '../features/projects/ProjectsPage';
 import { ForgotPasswordPage } from '../features/auth/ForgotPasswordPage';
 import { RedirectIfSignedIn, RequireAuth } from '../features/auth/guards';
 import { LoginPage } from '../features/auth/LoginPage';
@@ -10,6 +11,7 @@ import { InvitePage } from '../features/workspaces/InvitePage';
 import { MembersPage } from '../features/workspaces/MembersPage';
 import { SettingsPage } from '../features/workspaces/SettingsPage';
 import { WorkspaceLayout } from '../features/workspaces/WorkspaceLayout';
+import { LoadingBlock } from '../components/ui/Spinner';
 import { NotFoundPage, RouteErrorPage } from './NotFoundPage';
 
 export const routes: RouteObject[] = [
@@ -37,7 +39,16 @@ export const routes: RouteObject[] = [
             path: 'w/:slug',
             element: <WorkspaceLayout />,
             children: [
-              { index: true, element: <Navigate to="members" replace /> },
+              { index: true, element: <Navigate to="projects" replace /> },
+              { path: 'projects', element: <ProjectsPage /> },
+              {
+                path: 'projects/:projectId',
+                // Loaded on demand: drag-and-drop is only needed on the board.
+                lazy: async () => ({
+                  Component: (await import('../features/tasks/BoardPage')).BoardPage,
+                }),
+                HydrateFallback: () => <LoadingBlock label="Loading board" />,
+              },
               { path: 'members', element: <MembersPage /> },
               { path: 'settings', element: <SettingsPage /> },
             ],

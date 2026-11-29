@@ -7,6 +7,7 @@ import { AppShell } from '../../layouts/AppShell';
 import { local, STORAGE_KEYS } from '../../lib/storage';
 import { linkClass } from '../../lib/styles';
 import { CurrentWorkspaceContext } from './current-workspace';
+import { useWorkspaceRealtime } from './use-workspace-realtime';
 import { useWorkspaces } from './workspaces-api';
 
 /**
@@ -48,9 +49,16 @@ export function WorkspaceLayout() {
 
   return (
     <CurrentWorkspaceContext.Provider value={workspace}>
+      <RealtimeSync workspaceId={workspace.id} />
       <AppShell>
         <Outlet />
       </AppShell>
     </CurrentWorkspaceContext.Provider>
   );
+}
+
+/** Live updates for the open workspace (a component so the hook runs only once resolved). */
+function RealtimeSync({ workspaceId }: { workspaceId: string }) {
+  useWorkspaceRealtime(workspaceId);
+  return null;
 }

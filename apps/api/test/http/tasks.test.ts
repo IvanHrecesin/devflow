@@ -212,13 +212,19 @@ describe('updating tasks', () => {
       .expect(200);
     expect(taskOf(back.body).completedAt).toBeNull();
 
-    const moves = await prisma.activity.findMany({ where: { type: 'TASK_MOVED' } });
+    const moves = await prisma.activity.findMany({
+      where: { type: 'TASK_MOVED' },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
     expect(moves.map((m) => m.data)).toEqual([
       { key: 'WEB-1', from: 'TODO', to: 'DONE' },
       { key: 'WEB-1', from: 'DONE', to: 'TODO' },
     ]);
     // Priya (assignee and reporter) hears about it once per change.
-    const notes = await prisma.notification.findMany({ where: { type: 'TASK_STATUS_CHANGED' } });
+    const notes = await prisma.notification.findMany({
+      where: { type: 'TASK_STATUS_CHANGED' },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
     expect(notes.map((n) => n.userId)).toEqual([member.id, member.id]);
   });
 
