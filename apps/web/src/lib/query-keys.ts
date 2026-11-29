@@ -26,4 +26,20 @@ export const queryKeys = {
   task: (workspaceId: string, taskId: string) =>
     ['workspace', workspaceId, 'task', taskId] as const,
   labels: (workspaceId: string) => ['workspace', workspaceId, 'labels'] as const,
+  comments: (workspaceId: string, taskId: string) =>
+    ['workspace', workspaceId, 'task', taskId, 'comments'] as const,
+  taskActivity: (workspaceId: string, taskId: string) =>
+    ['workspace', workspaceId, 'task', taskId, 'activity'] as const,
+  attachments: (workspaceId: string, taskId: string) =>
+    ['workspace', workspaceId, 'task', taskId, 'attachments'] as const,
+  search: (workspaceId: string, params: Record<string, string>) =>
+    ['workspace', workspaceId, 'search', params] as const,
+  dashboards: (workspaceId: string) => ['workspace', workspaceId, 'dashboard'] as const,
+  dashboard: (workspaceId: string, projectId: string, days: number) =>
+    ['workspace', workspaceId, 'dashboard', projectId, days] as const,
+
+  /** Notifications span workspaces, so they live outside the workspace prefix. */
+  notifications: ['notifications'] as const,
+  notificationList: (unreadOnly: boolean) => ['notifications', 'list', unreadOnly] as const,
+  unreadCount: ['notifications', 'unread-count'] as const,
 };

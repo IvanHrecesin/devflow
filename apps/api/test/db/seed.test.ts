@@ -93,6 +93,31 @@ describe('demo seed', () => {
     ).toBeGreaterThan(0);
   });
 
+  it('never dates anything in the future, and names the task in feed entries', async () => {
+    const limit = now.getTime();
+    const [activities, comments, notifications, projects] = await Promise.all([
+      prisma.activity.findMany({
+        select: { createdAt: true, type: true, taskId: true, data: true },
+      }),
+      prisma.comment.findMany({ select: { createdAt: true } }),
+      prisma.notification.findMany({ select: { createdAt: true, readAt: true } }),
+      prisma.project.findMany({ select: { createdAt: true, archivedAt: true } }),
+    ]);
+    const stamps = [
+      ...activities.map((a) => a.createdAt),
+      ...comments.map((c) => c.createdAt),
+      ...notifications.flatMap((n) => [n.createdAt, n.readAt]),
+      ...projects.flatMap((p) => [p.createdAt, p.archivedAt]),
+    ].filter((d): d is Date => d !== null);
+    expect(stamps.every((d) => d.getTime() <= limit)).toBe(true);
+
+    const taskEntries = activities.filter((a) => a.taskId !== null);
+    expect(taskEntries.length).toBeGreaterThan(0);
+    expect(taskEntries.every((a) => typeof (a.data as { key?: unknown }).key === 'string')).toBe(
+      true,
+    );
+  });
+
   it('is idempotent', async () => {
     const before = await prisma.task.count();
     await seedDemoData(prisma, now);

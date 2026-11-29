@@ -2,7 +2,7 @@
 
 A project management SaaS for teams: workspaces, projects, Kanban boards, comments, notifications and dashboards.
 
-> **Status: early development.** The API is complete (milestones 1–8). The web app has sign-in, workspaces, members, projects and a real-time Kanban board (milestones 9–10); comments, notifications, search and the dashboard UI come next. The sections below describe only what works today and are updated as each milestone lands.
+> **Status: early development.** Every feature is built, in the API and the web app (milestones 1–11). Milestone 12 adds browser end-to-end tests, Dockerfiles and a full `docker compose up`. The sections below describe only what works today and are updated as each milestone lands.
 
 ## Tech stack
 
@@ -334,8 +334,11 @@ React 19 with React Router, TanStack Query for server state, and Tailwind CSS v4
   - sign in, register, forgot / reset password
   - accept an invitation (works signed out: it asks you to sign in or register with the invited email, then brings you back)
   - create a workspace
+  - dashboard (the workspace home page)
   - projects: a list with progress, create, edit, team, archive
   - the Kanban board, with a task side panel
+  - search, across every project
+  - notifications (the bell in the sidebar)
   - members: invite, change roles, remove, leave
   - workspace settings: rename, change the URL, leave, delete
 - **Kanban board** (`/w/:slug/projects/:projectId`):
@@ -347,8 +350,23 @@ React 19 with React Router, TanStack Query for server state, and Tailwind CSS v4
   - **Filters:** by text or key, assignee and priority.
   - **Archived projects:** the board is read-only.
 - **Task panel** (`?task=<id>`, so it can be linked): edits the title, status, priority, assignee, due date, estimate, labels (and creates new ones) and the description. Each field saves on change or blur. The reporter and admins can delete the task.
+- **Collaboration in the task panel:**
+  - **Attachments:** upload, download and delete files. Downloads are fetched with the bearer token, then handed to the browser.
+  - **Comments:** oldest first. Ctrl/⌘+Enter sends. Authors can edit; authors and admins can delete.
+  - **History:** the task's activity, written as sentences such as "moved this task from To do to Done".
+- **Notifications:**
+  - **The bell:** shows the unread count across all workspaces. Its panel lists recent notifications, with an unread-only filter and "mark all read".
+  - **Opening one** marks it read and goes to `/w/:slug/tasks/:id`, a stable task link that opens the task on its board.
+- **Search** (`/w/:slug/search`): text or key, project, status, priority, assignee (me, unassigned, anyone), label, due date (overdue, next 7 days, custom range), archived projects, and sort. Every filter lives in the URL, so a search can be shared or bookmarked.
+- **Dashboard** (`/w/:slug/dashboard`), filtered by project and time range:
+  - **Headline numbers:** open, overdue, due within 7 days, done, assigned to me, unassigned.
+  - **Created vs completed:** a line chart with a hover or keyboard crosshair and tooltip, labels at the line ends, and a table view.
+  - **Bars:** by status and by priority.
+  - **Rows:** project progress and workload, each row showing its figures.
+  - **Lists:** the most overdue tasks, your next tasks, and recent activity.
+  - **Charting:** hand-built SVG, no chart library. The two series colours were checked with a colour-vision-deficiency validator in both themes; the colour never carries meaning alone, because labels, figures and a table are always available.
 - **Real-time:** the app keeps one Socket.IO connection per tab and subscribes to the open workspace.
-  - **Updates:** task and project events from other people are patched into the cached board and lists, so changes appear without reloading.
+  - **Updates:** task and project events from other people are patched into the cached board and lists. Comments and attachments refresh the open task, notifications refresh the bell, and the dashboard and search results refetch. Changes appear without reloading.
   - **Reconnecting:** everything is refetched after a reconnect, because events may have been missed. When the server drops the socket (token expiry, sign-out), the client refreshes the session and reconnects.
   - **Removed from the workspace:** the app leaves it at once.
 - **Routing:** `/w/:slug/…` is scoped to one workspace, and `/` opens the last workspace you used. Signed-out visitors are sent to sign in and returned afterwards; only same-site `next` paths are accepted.
@@ -380,5 +398,5 @@ All variables are documented in [.env.example](.env.example). The API validates 
 8. ~~Dashboard endpoints~~
 9. ~~Web app shell and auth~~
 10. ~~Projects and Kanban board~~
-11. Comments, notifications, search, dashboard UI
+11. ~~Comments, notifications, search, dashboard UI~~
 12. End-to-end tests, Dockerfiles, full `docker compose up`

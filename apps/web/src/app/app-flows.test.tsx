@@ -119,10 +119,11 @@ describe('signed-in users', () => {
         },
       },
       'GET /api/workspaces/w2/projects': { body: { items: [], nextCursor: null } },
+      'GET /api/workspaces/w2/dashboard': { status: 503, body: undefined },
     });
     const { router } = renderApp('/');
-    expect(await screen.findByRole('heading', { name: 'Projects' })).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe('/w/northwind/projects');
+    expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/w/northwind/dashboard');
   });
 
   it('without workspaces are asked to create one', async () => {

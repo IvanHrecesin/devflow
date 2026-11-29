@@ -21,6 +21,7 @@ import { cn } from '../../lib/cn';
 import { useSession } from '../auth/use-session';
 import { useCurrentWorkspace } from '../workspaces/current-workspace';
 import { formatDate, PRIORITY_LABELS, STATUS_LABELS } from './task-meta';
+import { TaskAttachments, TaskComments, TaskHistory } from './TaskCollaboration';
 import {
   useAllMembers,
   useCreateLabel,
@@ -381,6 +382,10 @@ function TaskEditor({ task, onClose }: { task: TaskDetail; onClose: () => void }
             className={cn(inputClass, 'py-2 leading-relaxed')}
           />
         </div>
+
+        <TaskAttachments taskId={task.id} readOnly={readOnly} />
+        <TaskComments taskId={task.id} readOnly={readOnly} />
+        <TaskHistory taskId={task.id} />
 
         <dl className="grid grid-cols-[7rem_1fr] gap-x-3 gap-y-1.5 border-t border-neutral-200 pt-4 text-sm dark:border-neutral-800">
           <dt className="text-neutral-500">Reporter</dt>

@@ -16,6 +16,21 @@
   --color-accent-700: oklch(0.46 0.19 275);
 }
 
+/*
+ * Chart colours (validated with the dataviz palette checker: CVD-safe pair,
+ * light and dark steps chosen per surface). Text never uses these; marks do.
+ */
+:root {
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --chart-grid: #ececec;
+}
+.dark {
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --chart-grid: #2b2b2b;
+}
+
 @layer base {
   html {
     @apply bg-white text-neutral-900 antialiased dark:bg-neutral-950 dark:text-neutral-100;

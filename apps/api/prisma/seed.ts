@@ -143,7 +143,11 @@ async function seedProject(
   summary: SeedSummary,
 ): Promise<void> {
   const leadId = users[def.lead];
-  const projectCreatedAt = timestampFromNow(now, (def.start ?? 0) - 5);
+  // Planned projects may start in the future, but were created in the past.
+  const projectCreatedAt = timestampFromNow(now, Math.min(def.start ?? 0, -7) - 5);
+  /** `hours` after `from`, but never later than a few minutes ago. */
+  const after = (from: Date, hours: number, minutesAgo = 5) =>
+    new Date(Math.min(from.getTime() + hours * 3_600_000, now.getTime() - minutesAgo * 60_000));
 
   const project = await tx.project.create({
     data: {
@@ -154,7 +158,7 @@ async function seedProject(
       status: def.status,
       startDate: def.start === undefined ? null : dateFromToday(now, def.start),
       targetDate: def.target === undefined ? null : dateFromToday(now, def.target),
-      archivedAt: def.archived ? timestampFromNow(now, (def.target ?? 0) + 2) : null,
+      archivedAt: def.archived ? after(timestampFromNow(now, (def.target ?? 0) + 2), 0, 60) : null,
       taskCounter: def.tasks.length,
       createdById: leadId,
       createdAt: projectCreatedAt,
@@ -179,7 +183,7 @@ async function seedProject(
         projectId: project.id,
         actorId: leadId,
         type: 'PROJECT_ARCHIVED',
-        data: {},
+        data: { name: def.name },
         createdAt: project.archivedAt ?? now,
       },
     });
@@ -245,6 +249,7 @@ async function seedProject(
       },
     });
     summary.tasks++;
+    const key = `${def.key}-${index + 1}`;
 
     const activities: Prisma.ActivityCreateManyInput[] = [
       {
@@ -253,7 +258,7 @@ async function seedProject(
         taskId: task.id,
         actorId: reporterId,
         type: 'TASK_CREATED',
-        data: { title: t.title },
+        data: { key, title: t.title },
         createdAt,
       },
     ];
@@ -264,8 +269,8 @@ async function seedProject(
         taskId: task.id,
         actorId: assigneeId ?? reporterId,
         type: 'TASK_MOVED',
-        data: { from: 'TODO', to: t.status },
-        createdAt: timestampFromNow(createdAt, 1),
+        data: { key, from: 'TODO', to: t.status },
+        createdAt: after(createdAt, 20, 30),
       });
     }
 
@@ -277,15 +282,16 @@ async function seedProject(
         type: 'TASK_ASSIGNED',
         actorId: reporterId,
         taskId: task.id,
-        data: { taskTitle: t.title },
-        readAt: isDone ? timestampFromNow(createdAt, 1) : null,
+        data: { key, title: t.title },
+        readAt: isDone ? after(createdAt, 20, 20) : null,
         createdAt,
       });
     }
 
     for (const [commentIndex, c] of (t.comments ?? []).entries()) {
       const authorId = users[c.author];
-      const commentAt = timestampFromNow(createdAt, 1, 2 + commentIndex * 3);
+      // Later comments stay later, even when capped near "now".
+      const commentAt = after(createdAt, 26 + commentIndex * 3, 15 - commentIndex);
       await tx.comment.create({
         data: { taskId: task.id, authorId, body: c.body, createdAt: commentAt },
       });
@@ -296,7 +302,7 @@ async function seedProject(
         taskId: task.id,
         actorId: authorId,
         type: 'COMMENT_ADDED',
-        data: { excerpt: c.body.slice(0, 80) },
+        data: { key, excerpt: c.body.slice(0, 80) },
         createdAt: commentAt,
       });
       if (assigneeId && assigneeId !== authorId) {
@@ -306,7 +312,7 @@ async function seedProject(
           type: 'TASK_COMMENTED',
           actorId: authorId,
           taskId: task.id,
-          data: { taskTitle: t.title, excerpt: c.body.slice(0, 80) },
+          data: { key, title: t.title, excerpt: c.body.slice(0, 80) },
           readAt: null,
           createdAt: commentAt,
         });

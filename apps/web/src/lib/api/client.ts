@@ -43,6 +43,8 @@ export interface RequestOptions {
   signal?: AbortSignal;
   /** Send the access token and refresh it on 401 (default true). */
   auth?: boolean;
+  /** A multipart body (file upload); sent as-is instead of JSON. */
+  form?: FormData;
 }
 
 function buildUrl(path: string, query?: Record<string, QueryValue>): string {
@@ -84,13 +86,14 @@ async function toApiError(res: Response): Promise<ApiError> {
 
 async function send(url: string, options: RequestOptions, token: string | undefined) {
   const headers: Record<string, string> = {};
-  if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+  // For FormData the browser sets the multipart Content-Type with its boundary.
+  if (options.body !== undefined && !options.form) headers['Content-Type'] = 'application/json';
   if (token) headers.Authorization = `Bearer ${token}`;
   try {
     return await fetch(url, {
       method: options.method ?? 'GET',
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: options.form ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
       credentials: 'same-origin',
       signal: options.signal,
     });
@@ -104,7 +107,7 @@ async function send(url: string, options: RequestOptions, token: string | undefi
  * Calls the API. Authenticated calls carry the in-memory access token; a 401
  * triggers one silent refresh and a retry before giving up.
  */
-export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
+async function request(path: string, options: RequestOptions): Promise<Response> {
   const url = buildUrl(path, options.query);
   const auth = options.auth ?? true;
 
@@ -114,6 +117,26 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     if (refreshed) res = await send(url, options, refreshed.accessToken);
   }
   if (!res.ok) throw await toApiError(res);
+  return res;
+}
+
+export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const res = await request(path, options);
   if (res.status === 204 || res.status === 202) return undefined as T;
   return (await res.json()) as T;
+}
+
+/**
+ * Downloads a file that needs the bearer token (attachments). Returns the
+ * bytes plus the server's file name from Content-Disposition.
+ */
+export async function apiBlob(path: string, signal?: AbortSignal) {
+  const res = await request(path, { signal });
+  const disposition = res.headers.get('Content-Disposition') ?? '';
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
+  const plain = /filename="([^"]*)"/i.exec(disposition)?.[1];
+  return {
+    blob: await res.blob(),
+    fileName: encoded ? decodeURIComponent(encoded) : (plain ?? 'download'),
+  };
 }

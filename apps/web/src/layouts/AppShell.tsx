@@ -1,9 +1,18 @@
-import { FolderKanban, Menu as MenuIcon, Settings, Users, X } from 'lucide-react';
+import {
+  FolderKanban,
+  LayoutDashboard,
+  Menu as MenuIcon,
+  Search,
+  Settings,
+  Users,
+  X,
+} from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router';
 import { Logo } from '../components/Logo';
 import { useCurrentWorkspace } from '../features/workspaces/current-workspace';
 import { cn } from '../lib/cn';
+import { NotificationBell } from '../features/notifications/NotificationBell';
 import { UserMenu } from './UserMenu';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 
@@ -15,9 +24,14 @@ interface NavItem {
 
 function SidebarContent() {
   const workspace = useCurrentWorkspace();
-  // Only pages that exist; the dashboard joins in the next milestone.
   const items: NavItem[] = [
+    {
+      to: 'dashboard',
+      label: 'Dashboard',
+      icon: <LayoutDashboard className="size-4" aria-hidden />,
+    },
     { to: 'projects', label: 'Projects', icon: <FolderKanban className="size-4" aria-hidden /> },
+    { to: 'search', label: 'Search', icon: <Search className="size-4" aria-hidden /> },
     { to: 'members', label: 'Members', icon: <Users className="size-4" aria-hidden /> },
     { to: 'settings', label: 'Settings', icon: <Settings className="size-4" aria-hidden /> },
   ];
@@ -47,7 +61,10 @@ function SidebarContent() {
           ))}
         </ul>
       </nav>
-      <UserMenu />
+      <div className="space-y-0.5">
+        <NotificationBell />
+        <UserMenu />
+      </div>
     </div>
   );
 }

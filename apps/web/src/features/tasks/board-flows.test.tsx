@@ -101,11 +101,15 @@ describe('projects page', () => {
     expect(within(link).getByText('1 overdue')).toBeInTheDocument();
   });
 
-  it('is the workspace home page', async () => {
+  it('is reachable from the sidebar', async () => {
     api();
-    const { router } = renderApp('/w/acme');
-    expect(await screen.findByRole('heading', { name: 'Projects' })).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe('/w/acme/projects');
+    renderApp('/w/acme/projects');
+    const nav = (await screen.findAllByRole('navigation', { name: 'Workspace' }))[0];
+    if (!nav) throw new Error('no sidebar');
+    expect(within(nav).getByRole('link', { name: 'Projects' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
   });
 });
 

@@ -1,5 +1,7 @@
 import { Navigate, Outlet, type RouteObject } from 'react-router';
+import { DashboardPage } from '../features/dashboard/DashboardPage';
 import { ProjectsPage } from '../features/projects/ProjectsPage';
+import { TaskRedirect } from '../features/tasks/TaskRedirect';
 import { ForgotPasswordPage } from '../features/auth/ForgotPasswordPage';
 import { RedirectIfSignedIn, RequireAuth } from '../features/auth/guards';
 import { LoginPage } from '../features/auth/LoginPage';
@@ -39,7 +41,16 @@ export const routes: RouteObject[] = [
             path: 'w/:slug',
             element: <WorkspaceLayout />,
             children: [
-              { index: true, element: <Navigate to="projects" replace /> },
+              { index: true, element: <Navigate to="dashboard" replace /> },
+              { path: 'dashboard', element: <DashboardPage /> },
+              {
+                path: 'search',
+                lazy: async () => ({
+                  Component: (await import('../features/search/SearchPage')).SearchPage,
+                }),
+                HydrateFallback: () => <LoadingBlock label="Loading search" />,
+              },
+              { path: 'tasks/:taskId', element: <TaskRedirect /> },
               { path: 'projects', element: <ProjectsPage /> },
               {
                 path: 'projects/:projectId',
